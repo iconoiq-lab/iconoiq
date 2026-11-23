@@ -7,7 +7,7 @@ This file holds the working state between chats. The working rules live in `~/.c
 - **At the start of a chat:** read this file, then do the first open item under "Next steps", unless the user asks for something else.
 - **At the end of a task:** update "State", "Next steps" and "Last updated".
 
-Last updated: 2026-11-23 (live = 6156a6b; gift scratch cards built locally, not deployed.)
+Last updated: 2026-11-23 (live = 6156a6b; gift scratch cards built locally, not deployed; client admin guide PDF made: docs/client-guide, rebuild with build-guide.mjs; a 6.6 MB JPEG copy for WhatsApp is on the Desktop. After the scratch deploy, drop the 'Coming soon' box on guide page 23.)
 
 ## State
 
