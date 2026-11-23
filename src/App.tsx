@@ -52,6 +52,7 @@ const PurchaseSummary = lazy(() => import("./pages/PurchaseSummary"));
 const DealerProgramme = lazy(() => import("./pages/DealerProgramme"));
 const PartnerArea = lazy(() => import("./pages/PartnerArea"));
 const SecurityPage = lazy(() => import("./pages/SecurityPage"));
+const GiftScratch = lazy(() => import("./pages/GiftScratch"));
 // Auth Pages
 const Signup = lazy(() => import("./pages/auth/Signup"));
 const ForgotPassword = lazy(() => import("./pages/auth/ForgotPassword"));
@@ -189,6 +190,12 @@ const App = () => {
               <Route path="/products" element={<CategoryPage />} />
               
               <Route path="/product/:productId" element={<ProductDetail />} />
+              {/* Gift scratch card shared on WhatsApp: public, no login (the id is the secret). */}
+              <Route path="/scratch/:id" element={
+                <FeatureGate feature="scratchWin">
+                  <GiftScratch />
+                </FeatureGate>
+              } />
               <Route path="/write-review" element={
                 <ProtectedRoute requireEmailVerification={false}>
                   <WriteReview />

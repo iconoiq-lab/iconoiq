@@ -5,6 +5,7 @@ import { Notice } from '@/components/ui/notice';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { ScratchFoil } from '@/components/scratch/ScratchFoil';
+import { PrizeFaceShell, ScratchCardFrame } from '@/components/scratch/ScratchCardFrame';
 import { formatDate, formatDayMonth, formatINR, formatNumber } from '@/lib/format';
 import { voidReasonText, type ScratchCard } from '@/lib/scratchWin';
 import type { ScratchResult } from '@/services/scratchWinService';
@@ -54,17 +55,7 @@ function goneCopy(g: Gone) {
 function PrizeFace({ prize, revealed, pointValue }: { prize: Prize | null; revealed: boolean; pointValue: number }) {
   const won = !!prize && prize.points > 0;
   return (
-    <div
-      className={cn(
-        'tx-sheet absolute inset-0 flex flex-col items-center justify-center overflow-hidden text-center',
-        revealed && 'sw-pop',
-      )}
-    >
-      <div aria-hidden="true" className="tx-contour pointer-events-none absolute inset-0 opacity-60" />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 rounded-card bg-[radial-gradient(ellipse_at_center,hsl(var(--primary)/0.16),transparent_68%)] ring-1 ring-inset ring-highlight-soft/30"
-      />
+    <PrizeFaceShell revealed={revealed} sheen={revealed && won}>
       {!prize ? (
         <div className="relative flex flex-col items-center gap-2" aria-hidden="true">
           <Skeleton className="h-2.5 w-16" />
@@ -91,13 +82,7 @@ function PrizeFace({ prize, revealed, pointValue }: { prize: Prize | null; revea
           <p className="relative mt-1.5 text-xs text-muted-foreground">Thanks for shopping with {BRAND.shortName}.</p>
         </>
       )}
-      {revealed && won && (
-        <span
-          aria-hidden="true"
-          className="sw-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent"
-        />
-      )}
-    </div>
+    </PrizeFaceShell>
   );
 }
 
@@ -187,41 +172,34 @@ export function ScratchCardStage({
 
   return (
     <div>
-      <div className="tx-slate tx-contour relative select-none overflow-hidden rounded-panel p-4 text-charcoal-foreground shadow-panel">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-highlight-soft">Scratch &amp; Win</p>
-          <p className="truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-charcoal-foreground/70 tabular-nums">
-            {card.orderNumber}
-          </p>
-        </div>
-        <div
-          role="img"
-          aria-label={
-            revealed
-              ? won
-                ? `You won ${points(prize!.points)}`
-                : 'No prize this time'
-              : 'Scratch card, not revealed yet'
-          }
-          className="relative aspect-[16/10] overflow-hidden rounded-card"
-        >
-          <PrizeFace prize={prize} revealed={revealed} pointValue={pointValue} />
-          <ScratchFoil
-            resetKey={resetKey}
-            fading={revealed}
-            onFirstStroke={() => void ask()}
-            onCleared={reveal}
-          />
-        </div>
-        <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-charcoal-foreground/70">
-          <span>{revealed ? `Scratched ${formatDate(revealedAt || Date.now())}` : `Expires ${formatDate(card.expiresAtMs)}`}</span>
-          {position && position.total > 1 && (
-            <span className="tabular-nums">
-              {position.index} of {position.total} new
-            </span>
-          )}
-        </div>
-      </div>
+      <ScratchCardFrame
+        topRight={card.orderNumber}
+        ariaLabel={
+          revealed
+            ? won
+              ? `You won ${points(prize!.points)}`
+              : 'No prize this time'
+            : 'Scratch card, not revealed yet'
+        }
+        footer={
+          <>
+            <span>{revealed ? `Scratched ${formatDate(revealedAt || Date.now())}` : `Expires ${formatDate(card.expiresAtMs)}`}</span>
+            {position && position.total > 1 && (
+              <span className="tabular-nums">
+                {position.index} of {position.total} new
+              </span>
+            )}
+          </>
+        }
+      >
+        <PrizeFace prize={prize} revealed={revealed} pointValue={pointValue} />
+        <ScratchFoil
+          resetKey={resetKey}
+          fading={revealed}
+          onFirstStroke={() => void ask()}
+          onCleared={reveal}
+        />
+      </ScratchCardFrame>
 
       {/* Announced when the prize is revealed (polite, so it never interrupts). */}
       <div role="status" className={copy ? 'mt-4' : undefined}>

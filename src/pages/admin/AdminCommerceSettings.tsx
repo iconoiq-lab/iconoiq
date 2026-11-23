@@ -46,6 +46,7 @@ import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { DealerSettingsTab } from '@/components/admin/DealerSettingsTab';
 import { LoyaltyTiersSection } from '@/components/admin/LoyaltyTiersSection';
 import { ScratchWinSettingsTab } from '@/components/admin/ScratchWinSettingsTab';
+import { GiftScratchCardsSection } from '@/components/admin/GiftScratchCardsSection';
 import { CoinGiftSettingsTab } from '@/components/admin/CoinGiftSettingsTab';
 import { PaymentSettingsTab } from '@/components/admin/PaymentSettingsTab';
 import { hasTierErrors, rewardSettingsAdjusted } from '@/lib/loyaltyTiersForm';
@@ -1058,6 +1059,7 @@ const AdminCommerceSettings = () => {
         {tabIsOn('scratch') && (
           <TabsContent value="scratch">
             <ScratchWinSettingsTab />
+            <GiftScratchCardsSection />
           </TabsContent>
         )}
         <TabsContent value="coin">

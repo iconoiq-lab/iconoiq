@@ -954,5 +954,27 @@ service cloud.firestore {
       // List-level: admins see all; customers query filtered by their uid
       allow list: if isAuthenticated();
     }
+
+    // Gift scratch cards shared on WhatsApp (/scratch/<id>). The random id is
+    // the secret: anyone with the link can read that one card, never list them.
+    // The public page may stamp scratchedAt once, with the server time, on an
+    // active card, and touch nothing else. Admins manage everything.
+    match /giftScratchCards/{cardId} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && cardId.size() >= 20
+        && request.resource.data.status == 'active'
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.get('scratchedAt', null) == null
+        && request.resource.data.prizeType in ['coupon', 'text'];
+      allow update: if isAdmin() || (
+        resource.data.status == 'active'
+        && resource.data.get('scratchedAt', null) == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scratchedAt'])
+        && request.resource.data.scratchedAt == request.time
+      );
+      allow delete: if isAdmin();
+    }
   }
 }
