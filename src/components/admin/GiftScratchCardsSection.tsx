@@ -98,7 +98,7 @@ export function GiftScratchCardsSection() {
   const [created, setCreated] = useState<{ id: string; phone: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  useEffect(() => subscribeCoupons((items) => setCoupons(items.filter((c) => !c.partner))), []);
+  useEffect(() => subscribeCoupons((items) => setCoupons(items.filter((c) => !c.partner && c.source !== 'play-win'))), []);
 
   useEffect(() => {
     setListError(null);

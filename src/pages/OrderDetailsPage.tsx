@@ -57,6 +57,7 @@ import {
 import { SmartImage } from "@/components/ui/smart-image";
 import { ScratchCardOrderNote } from "@/components/scratch/ScratchCardOrderNote";
 import { CoinGiftOrderNote } from "@/components/coin/CoinGiftOrderNote";
+import { PlayWinBar } from "@/components/play/PlayWinBar";
 import { getScratchCard, type ScratchCard } from "@/services/scratchWinService";
 import { BRAND } from "@/config/brand";
 import { useCustomerSupport } from "@/hooks/useCustomerSupport";
@@ -815,6 +816,9 @@ const OrderDetailsPage = () => {
             Tracking ID <span className="font-semibold text-primary tabular-nums">{order.trackingId}</span>
           </Notice>
         )}
+
+        {/* Play & Win: this paid order's free game, until it is played */}
+        <PlayWinBar orderId={order.id} />
 
         {/* Product Card */}
         <div className="panel tx-sheet p-4">

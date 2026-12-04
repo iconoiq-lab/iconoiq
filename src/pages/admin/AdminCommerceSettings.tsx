@@ -24,6 +24,7 @@ import {
   Ticket,
   Gift,
   Wallet,
+  RotateCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -47,6 +48,7 @@ import { DealerSettingsTab } from '@/components/admin/DealerSettingsTab';
 import { LoyaltyTiersSection } from '@/components/admin/LoyaltyTiersSection';
 import { ScratchWinSettingsTab } from '@/components/admin/ScratchWinSettingsTab';
 import { GiftScratchCardsSection } from '@/components/admin/GiftScratchCardsSection';
+import { PlayWinSettingsTab } from '@/components/admin/PlayWinSettingsTab';
 import { CoinGiftSettingsTab } from '@/components/admin/CoinGiftSettingsTab';
 import { PaymentSettingsTab } from '@/components/admin/PaymentSettingsTab';
 import { hasTierErrors, rewardSettingsAdjusted } from '@/lib/loyaltyTiersForm';
@@ -974,12 +976,13 @@ const RewardsTab = () => {
   );
 };
 
-const COMMERCE_TABS = ['delivery', 'payments', 'support', 'rewards', 'scratch', 'coin', 'dealers'] as const;
+const COMMERCE_TABS = ['delivery', 'payments', 'support', 'rewards', 'scratch', 'play', 'coin', 'dealers'] as const;
 
 // Tabs that belong to a feature switch. A switched-off tab is not shown and ?tab= cannot open it.
 const TAB_FEATURE: Partial<Record<(typeof COMMERCE_TABS)[number], FeatureKey>> = {
   rewards: 'rewards',
   scratch: 'scratchWin',
+  play: 'playWin',
   dealers: 'dealers',
 };
 const tabIsOn = (tab: (typeof COMMERCE_TABS)[number]) => {
@@ -999,6 +1002,7 @@ const AdminCommerceSettings = () => {
     'customer support',
     ...(tabIsOn('rewards') ? ['rewards'] : []),
     ...(tabIsOn('scratch') ? ['Scratch & Win'] : []),
+    ...(tabIsOn('play') ? ['Play & Win'] : []),
     'Lakshmi coin',
     ...(tabIsOn('dealers') ? ['dealers'] : []),
   ];
@@ -1032,6 +1036,11 @@ const AdminCommerceSettings = () => {
               <Ticket aria-hidden="true" className="h-4 w-4" /> Scratch &amp; Win
             </TabsTrigger>
           )}
+          {tabIsOn('play') && (
+            <TabsTrigger value="play" className="gap-1.5">
+              <RotateCw aria-hidden="true" className="h-4 w-4" /> Play &amp; Win
+            </TabsTrigger>
+          )}
           <TabsTrigger value="coin" className="gap-1.5">
             <Gift aria-hidden="true" className="h-4 w-4" /> Lakshmi coin
           </TabsTrigger>
@@ -1060,6 +1069,11 @@ const AdminCommerceSettings = () => {
           <TabsContent value="scratch">
             <ScratchWinSettingsTab />
             <GiftScratchCardsSection />
+          </TabsContent>
+        )}
+        {tabIsOn('play') && (
+          <TabsContent value="play">
+            <PlayWinSettingsTab />
           </TabsContent>
         )}
         <TabsContent value="coin">

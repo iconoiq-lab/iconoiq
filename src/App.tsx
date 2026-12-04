@@ -53,6 +53,7 @@ const DealerProgramme = lazy(() => import("./pages/DealerProgramme"));
 const PartnerArea = lazy(() => import("./pages/PartnerArea"));
 const SecurityPage = lazy(() => import("./pages/SecurityPage"));
 const GiftScratch = lazy(() => import("./pages/GiftScratch"));
+const PlayWin = lazy(() => import("./pages/PlayWin"));
 // Auth Pages
 const Signup = lazy(() => import("./pages/auth/Signup"));
 const ForgotPassword = lazy(() => import("./pages/auth/ForgotPassword"));
@@ -194,6 +195,12 @@ const App = () => {
               <Route path="/scratch/:id" element={
                 <FeatureGate feature="scratchWin">
                   <GiftScratch />
+                </FeatureGate>
+              } />
+              {/* Play & Win: public page; signed-out visitors see "Sign in to play". */}
+              <Route path="/play" element={
+                <FeatureGate feature="playWin">
+                  <PlayWin />
                 </FeatureGate>
               } />
               <Route path="/write-review" element={

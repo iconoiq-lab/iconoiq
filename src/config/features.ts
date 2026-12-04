@@ -5,12 +5,12 @@
  * account and admin links are hidden, and home-page sections don't render. The
  * code stays, so a client can turn a feature on later without a rebuild of it.
  *
- * Money features (rewards, scratchWin, dealers) also have a runtime setting an
+ * Money features (rewards, scratchWin, playWin, dealers) also have a runtime setting an
  * admin turns on in the admin panel; it starts off. This switch decides whether
  * the feature exists in the store at all.
  */
 export type FeatureKey =
-  | 'deliveryPartners' | 'silverPricing' | 'dealers' | 'rewards' | 'scratchWin'
+  | 'deliveryPartners' | 'silverPricing' | 'dealers' | 'rewards' | 'scratchWin' | 'playWin'
   | 'giftCards' | 'videoCalls' | 'newsletter' | 'whatsappInbox' | 'whatsappOtp' | 'whatsappEnquiry'
   | 'aiImagePrompts' | 'testimonials' | 'videoStories' | 'gallery';
 
@@ -20,6 +20,7 @@ export const FEATURES: Record<FeatureKey, boolean> = {
   dealers: true,
   rewards: true,
   scratchWin: true,
+  playWin: true,
   giftCards: true,
   videoCalls: true,
   newsletter: true,
@@ -44,6 +45,7 @@ export const FEATURE_INFO: Record<FeatureKey, FeatureInfo> = {
   dealers: { label: 'Dealer membership', description: 'Businesses apply on /dealer; admin approves; approved dealers see dealer prices above a minimum order. Admin > Dealers.' },
   rewards: { label: 'Rewards and loyalty card', description: 'Points earned on delivered orders, tiers and the member card on the wallet page; points can be redeemed at checkout. Promises of points show only after an admin turns rewards on. The wallet page stays open while gift cards are on.' },
   scratchWin: { label: 'Scratch & Win', description: 'A scratch card after a delivered order, with point prizes.', dependsOn: ['rewards'] },
+  playWin: { label: 'Play & Win', description: 'Spin the wheel / slot machine / scratch: free games every day plus a bonus game after each online-paid order. Prizes: reward points, one-use discount or gift-card codes, real gifts claimed with an address. Admin > Commerce settings > Play & Win (starts off).' },
   giftCards: { label: 'Gift cards', description: 'Gift cards an admin issues to a customer in Admin > Gift cards; the customer sees the balance on the wallet page, which stays open even with rewards off. No customer purchase or checkout redemption yet.' },
   videoCalls: { label: 'Video consultations', description: 'Customers request a video call; /call pages, My video calls, Admin > Video calls.' },
   newsletter: { label: 'Newsletter', description: 'Footer sign-up form and Admin > Newsletter subscriber list.' },

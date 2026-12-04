@@ -50,6 +50,7 @@ import { RETURNS_CHIP_LABEL } from '@/lib/returnWindow';
 import { BRAND } from '@/config/brand';
 import { isOn } from '@/config/features';
 import { CoinGiftPrompt } from '@/components/coin/CoinGiftDialog';
+import { PlayWinBar } from '@/components/play/PlayWinBar';
 import { useUpiPayDialog } from '@/components/checkout/UpiPayDialog';
 import { usePaymentSettings } from '@/hooks/usePaymentSettings';
 
@@ -2234,6 +2235,10 @@ const MobileCheckout = () => {
               </div>
             </div>
 
+            {/* Play & Win: a free game for this paid order */}
+            <div className="bg-background px-4 pt-3 empty:hidden">
+              <PlayWinBar orderId={firestoreOrderId} />
+            </div>
             {/* Bottom Buttons */}
             <div className="flex gap-3 border-t border-foreground/[0.08] bg-background p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-panel">
               <button
@@ -3393,6 +3398,10 @@ const Checkout = () => {
             </div>
           </div>
 
+          {/* Play & Win: a free game for this paid order */}
+          <div className="px-6 pb-1 empty:hidden">
+            <PlayWinBar orderId={firestoreOrderId} />
+          </div>
           {/* Footer with Buttons */}
           <div className="flex gap-4 border-t border-foreground/[0.08] px-6 py-4">
             <button

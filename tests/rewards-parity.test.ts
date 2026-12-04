@@ -34,6 +34,14 @@ test('api copy of coin-core matches src/lib/coinGift.ts', () => {
   );
 });
 
+test('api copy of play-core matches src/lib/playWin.ts', () => {
+  assert.equal(
+    marked('api/notify-order.ts', 'play-core'),
+    marked('src/lib/playWin.ts', 'play-core'),
+    'api/notify-order.ts has drifted from src/lib/playWin.ts',
+  );
+});
+
 test('api copy of dealer-core matches src/lib/dealer.ts', () => {
   assert.equal(
     marked('api/create-order.ts', 'dealer-core'),

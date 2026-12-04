@@ -1045,3 +1045,21 @@ html[data-heading-weight="light"] :is(h3, h4, h5, h6, .font-heading, .font-serif
     backdrop-filter: blur(6px);
   }
 }
+
+/* ── Play & Win (src/components/play/) ─────────────────────────────────────── */
+/* Rim bulbs chase while the wheel spins; confetti falls once on a win. */
+@keyframes pw-bulb {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.pw-bulb { animation: pw-bulb 420ms steps(2, jump-none) infinite; }
+.pw-bulb-alt { animation-delay: 210ms; }
+@keyframes pw-fall {
+  0% { transform: translate3d(0, -12vh, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(var(--pw-dx, 0), 105vh, 0) rotate(var(--pw-rot, 540deg)); opacity: 0.9; }
+}
+.pw-confetti { animation: pw-fall var(--pw-dur, 2.6s) cubic-bezier(0.25, 0.6, 0.4, 1) var(--pw-delay, 0s) 1 both; }
+@media (prefers-reduced-motion: reduce) {
+  .pw-bulb { animation: none; }
+  .pw-confetti { display: none; }
+}

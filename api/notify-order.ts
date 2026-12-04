@@ -585,6 +585,218 @@ function planCoinGift(i: CoinPlanInput): CoinPlan {
 }
 // <<< coin-core
 
+// >>> play-core
+type PlayGame = 'wheel' | 'slot' | 'scratch';
+
+interface PlayPrize {
+  /** What the wheel and the prize card say: "10% OFF". Empty = made from the numbers. */
+  label: string;
+  /**
+   * percent / flat: a one-use discount code. points: loyalty points added to the Rewards wallet at once.
+   * gift: a real item (a silver coin): the winner claims it with an address, an admin approves and ships it.
+   */
+  type: 'percent' | 'flat' | 'points' | 'gift';
+  /** Percent 1-90, rupees off, points, or how many of the gift (1). */
+  value: number;
+  /** Rupees the next cart must reach (0 = any). */
+  minOrder: number;
+  /** Rupee cap for a percent prize (0 = no cap). */
+  maxDiscount: number;
+  /** Days the won code stays valid (gift: days to claim it). */
+  validDays: number;
+  /** Relative chance: a higher weight comes up more often. */
+  weight: number;
+}
+
+interface PlayWinSettings {
+  enabled: boolean;
+  /** Rupees paid online at or above which an order gives a chance. */
+  minOrder: number;
+  /** Days after the order the chance can still be played. */
+  playDays: number;
+  /** Free games every signed-in customer gets each day (India date). 0 = only orders give games. */
+  freePerDay: number;
+  games: Record<PlayGame, boolean>;
+  prizes: PlayPrize[];
+  /** Weight of "better luck next time". */
+  noWinWeight: number;
+}
+
+const PLAY_GAMES: PlayGame[] = ['wheel', 'slot', 'scratch'];
+const PLAY_MAX_PRIZES = 8;
+
+// TODO(client): starting values until the client sets her own in Admin > Commerce settings > Play & Win.
+const DEFAULT_PLAY_SETTINGS: PlayWinSettings = {
+  enabled: false,
+  minOrder: 0,
+  playDays: 7,
+  freePerDay: 2,
+  games: { wheel: true, slot: true, scratch: true },
+  prizes: [
+    { label: '', type: 'points', value: 10, minOrder: 0, maxDiscount: 0, validDays: 30, weight: 35 },
+    { label: '', type: 'percent', value: 5, minOrder: 499, maxDiscount: 100, validDays: 30, weight: 25 },
+    { label: '', type: 'percent', value: 10, minOrder: 799, maxDiscount: 200, validDays: 30, weight: 12 },
+    { label: '₹100 GIFT', type: 'flat', value: 100, minOrder: 999, maxDiscount: 0, validDays: 30, weight: 8 },
+  ],
+  noWinWeight: 20,
+};
+
+function normalisePlaySettings(raw: Partial<PlayWinSettings> | null | undefined): PlayWinSettings {
+  const whole = (v: unknown, fallback: number, min: number, max: number) => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
+  };
+  const d = DEFAULT_PLAY_SETTINGS;
+  const rows: unknown[] = Array.isArray(raw?.prizes) ? (raw!.prizes as unknown[]) : d.prizes;
+  const prizes: PlayPrize[] = [];
+  for (const row of rows) {
+    const r = (row || {}) as Partial<PlayPrize>;
+    const type = r.type === 'flat' || r.type === 'points' || r.type === 'gift' ? r.type : 'percent';
+    const value = type === 'gift' ? 1 : whole(r.value, 0, 0, type === 'percent' ? 90 : type === 'points' ? 10_000 : 100_000);
+    if (value < 1) continue;
+    prizes.push({
+      label: typeof r.label === 'string' ? r.label.trim().slice(0, 24) : '',
+      type,
+      value,
+      minOrder: type === 'points' || type === 'gift' ? 0 : whole(r.minOrder, 0, 0, 1_000_000),
+      maxDiscount: type === 'percent' ? whole(r.maxDiscount, 0, 0, 100_000) : 0,
+      validDays: whole(r.validDays, 30, 1, 365),
+      weight: whole(r.weight, 0, 0, 1_000),
+    });
+    if (prizes.length === PLAY_MAX_PRIZES) break;
+  }
+  const g = (raw?.games || {}) as Partial<Record<PlayGame, unknown>>;
+  const games = {
+    wheel: g.wheel !== false,
+    slot: g.slot !== false,
+    scratch: g.scratch !== false,
+  };
+  if (!games.wheel && !games.slot && !games.scratch) games.wheel = true;
+  return {
+    enabled: raw?.enabled === true,
+    minOrder: whole(raw?.minOrder, d.minOrder, 0, 1_000_000),
+    playDays: whole(raw?.playDays, d.playDays, 1, 90),
+    freePerDay: whole(raw?.freePerDay, d.freePerDay, 0, 10),
+    games,
+    prizes,
+    noWinWeight: whole(raw?.noWinWeight, d.noWinWeight, 0, 1_000),
+  };
+}
+
+function playTotalWeight(s: PlayWinSettings): number {
+  return s.prizes.reduce((sum, p) => sum + p.weight, 0) + s.noWinWeight;
+}
+
+/**
+ * The index of the prize a roll wins, or -1 for "better luck next time".
+ * `roll` is a whole number in [0, playTotalWeight(s)); anything else is -1.
+ */
+function drawPlayPrize(s: PlayWinSettings, roll: number): number {
+  let r = Math.floor(roll);
+  if (!(r >= 0) || r >= playTotalWeight(s)) return -1;
+  for (let i = 0; i < s.prizes.length; i++) {
+    if (r < s.prizes[i].weight) return i;
+    r -= s.prizes[i].weight;
+  }
+  return -1;
+}
+
+/** "10% OFF", "₹100 OFF", "20 POINTS", or the admin's own label. */
+function playPrizeLabel(p: PlayPrize): string {
+  if (p.label) return p.label;
+  if (p.type === 'points') return `${p.value} POINTS`;
+  if (p.type === 'gift') return 'FREE GIFT';
+  return p.type === 'percent' ? `${p.value}% OFF` : `₹${p.value} OFF`;
+}
+
+/** "On orders above ₹499 · up to ₹100 off". */
+function playPrizeTerms(p: PlayPrize): string {
+  if (p.type === 'points') return `${p.value} points added to your Rewards wallet. Use them on your next order.`;
+  if (p.type === 'gift') return `Claim it within ${p.validDays} day${p.validDays === 1 ? '' : 's'}: tell us where to send it, and we deliver it free.`;
+  const parts: string[] = [];
+  parts.push(p.minOrder > 0 ? `On orders of ₹${p.minOrder} or more` : 'On any order');
+  if (p.type === 'percent' && p.maxDiscount > 0) parts.push(`up to ₹${p.maxDiscount} off`);
+  parts.push(`valid ${p.validDays} day${p.validDays === 1 ? '' : 's'}`);
+  return parts.join(' · ');
+}
+
+/**
+ * Whether an order gives a chance now. Paid online, not ended, not
+ * dealer-priced, at or above the minimum, placed after the switch was last
+ * turned on (a few minutes of clock skew allowed) and within playDays.
+ */
+function playChanceOpen(i: {
+  s: PlayWinSettings;
+  status: string;
+  paid: boolean;
+  dealer: boolean;
+  amountRupees: number;
+  orderedAtMs: number;
+  enabledAtMs: number;
+  nowMs: number;
+}): boolean {
+  if (!i.s.enabled || !i.paid || i.dealer) return false;
+  if (['cancelled', 'returned', 'refunded'].includes(i.status)) return false;
+  if (!(i.amountRupees >= i.s.minOrder)) return false;
+  if (!(i.orderedAtMs > 0) || i.orderedAtMs < (i.enabledAtMs || 0) - 15 * 60_000) return false;
+  return i.nowMs <= i.orderedAtMs + i.s.playDays * 86_400_000;
+}
+
+/** The India (IST) date of a moment as YYYYMMDD: free games reset at midnight in India. */
+function playDayKey(nowMs: number): string {
+  const d = new Date(nowMs + 330 * 60_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}`;
+}
+
+/** Ids of one day's free games: free-YYYYMMDD-1 … free-YYYYMMDD-n. */
+function freePlayIds(dayKey: string, perDay: number): string[] {
+  return Array.from({ length: Math.max(0, Math.floor(perDay)) }, (_, i) => `free-${dayKey}-${i + 1}`);
+}
+
+/** Where a won gift goes. */
+interface PlayGiftAddress {
+  name: string;
+  phone: string;
+  line1: string;
+  line2: string;
+  city: string;
+  state: string;
+  pincode: string;
+}
+
+/** A checked, trimmed delivery address for a gift claim, or the first problem in words. */
+function checkGiftAddress(raw: unknown): { ok: true; address: PlayGiftAddress } | { ok: false; error: string } {
+  const a = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const t = (k: string, max: number) => (typeof a[k] === 'string' ? (a[k] as string).replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const address: PlayGiftAddress = {
+    name: t('name', 60),
+    phone: t('phone', 20).replace(/[\s-]/g, '').replace(/^(\+91|91|0)(?=\d{10}$)/, ''),
+    line1: t('line1', 120),
+    line2: t('line2', 120),
+    city: t('city', 60),
+    state: t('state', 60),
+    pincode: t('pincode', 10).replace(/\s/g, ''),
+  };
+  if (address.name.length < 2) return { ok: false, error: 'Enter your name.' };
+  if (!/^[6-9]\d{9}$/.test(address.phone)) return { ok: false, error: 'Enter a 10-digit mobile number.' };
+  if (address.line1.length < 5) return { ok: false, error: 'Enter your house and street.' };
+  if (address.city.length < 2) return { ok: false, error: 'Enter your city or town.' };
+  if (address.state.length < 2) return { ok: false, error: 'Enter your state.' };
+  if (!/^[1-9]\d{5}$/.test(address.pincode)) return { ok: false, error: 'Enter a 6-digit PIN code.' };
+  return { ok: true, address };
+}
+
+const PLAY_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** "WIN-7KQ2X9" from 6 random whole numbers (any size; only the low bits are used). */
+function playCouponCode(rand: number[]): string {
+  let out = '';
+  for (let i = 0; i < 6; i++) out += PLAY_CODE_CHARS[Math.abs(Math.floor(rand[i] || 0)) % PLAY_CODE_CHARS.length];
+  return `WIN-${out}`;
+}
+// <<< play-core
+
 // >>> partner-core
 type PartnerTier = 'silver' | 'gold';
 
@@ -1797,6 +2009,258 @@ async function revealCoinGift(
 }
 
 /**
+ * Play & Win: the caller plays one game (spin wheel, slot or scratch; the game
+ * is only how the answer is shown). `rzp` is an order's Razorpay id (that
+ * order's one chance: the order and its payment must be the caller's) or
+ * 'free' (one of today's free games, siteSettings/playWin.freePerDay, India
+ * date). One transaction draws a prize and records
+ * users/<uid>/playWins/<rzp | free-YYYYMMDD-n>. A code prize creates a
+ * one-use coupon only the caller can redeem (coupons.ownerUid); a points
+ * prize adds a spendable rewardLedger entry. Asking again for the same order,
+ * or a free game with the same nonce, returns the stored result, never a
+ * fresh draw.
+ */
+export async function playWinChance(
+  db: admin.firestore.Firestore,
+  uid: string,
+  rzp: string,
+  gameIn: unknown,
+  roll: (total: number) => number = (total) => randomInt(total),
+  nonceIn: unknown = '',
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const settingsSnap = await db.collection('siteSettings').doc('playWin').get();
+  const raw = settingsSnap.exists ? settingsSnap.data() : undefined;
+  const s = normalisePlaySettings(raw as Partial<PlayWinSettings> | undefined);
+  const enabledAtMs = millis(raw?.enabledAt);
+  const game: PlayGame = PLAY_GAMES.includes(gameIn as PlayGame) && s.games[gameIn as PlayGame] ? (gameIn as PlayGame) : 'wheel';
+  const plays = db.collection('users').doc(uid).collection('playWins');
+  const couponRef = db.collection('coupons').doc();
+  const free = rzp === 'free';
+  const nonce = typeof nonceIn === 'string' && /^[\w-]{6,40}$/.test(nonceIn) ? nonceIn : '';
+  if (free && !nonce) return { status: 400, body: { error: 'invalid_nonce' } };
+  const reply = (id: string, d: admin.firestore.DocumentData) => ({
+    status: 200,
+    body: {
+      ok: true,
+      playId: id,
+      orderNumber: String(d.orderNumber || ''),
+      won: d.won === true,
+      prizeIndex: typeof d.prizeIndex === 'number' ? d.prizeIndex : -1,
+      prizeType: String(d.prizeType || ''),
+      points: whole(d.points),
+      label: String(d.label || ''),
+      terms: String(d.terms || ''),
+      couponCode: String(d.couponCode || ''),
+      expiresAtMs: millis(d.expiresAt),
+      giftStatus: String(d.giftStatus || ''),
+      game: d.game,
+    },
+  });
+  return db.runTransaction(async (tx) => {
+    const nowMs = Date.now();
+    let playRef: admin.firestore.DocumentReference;
+    let orderNumber: string;
+    if (free) {
+      if (!s.enabled || s.freePerDay < 1) return { status: 409, body: { error: 'no_chance' } };
+      const refs = freePlayIds(playDayKey(nowMs), s.freePerDay).map((id) => plays.doc(id));
+      const snaps = await tx.getAll(...refs);
+      const same = snaps.find((x) => x.exists && x.data()?.nonce === nonce);
+      if (same) return reply(same.id, same.data()!);
+      const slot = snaps.findIndex((x) => !x.exists);
+      if (slot < 0) return { status: 409, body: { error: 'daily_limit' } };
+      playRef = refs[slot];
+      orderNumber = 'Free game';
+    } else {
+      playRef = plays.doc(rzp);
+      const playSnap = await tx.get(playRef);
+      if (playSnap.exists) return reply(playRef.id, playSnap.data()!);
+      const orderSnap = await tx.get(db.collection('orders').doc(rzp));
+      const paySnap = await tx.get(db.collection('payments').doc(rzp));
+      const order = orderSnap.data();
+      const pay = paySnap.data();
+      if (!order || order.userId !== uid) return { status: 404, body: { error: 'order_not_found' } };
+      const open = playChanceOpen({
+        s,
+        status: String(order.status || ''),
+        paid: !!pay && pay.uid === uid,
+        dealer: pay?.dealer === true,
+        amountRupees: whole(pay?.amountPaise) / 100,
+        orderedAtMs: millis(order.createdAt),
+        enabledAtMs,
+        nowMs,
+      });
+      if (!open) return { status: 409, body: { error: 'no_chance' } };
+      orderNumber = String(order.orderId || rzp).slice(0, 40);
+    }
+    const total = playTotalWeight(s);
+    const index = total > 0 ? drawPlayPrize(s, roll(total)) : -1;
+    const now = admin.firestore.Timestamp.now();
+    const p = index >= 0 ? s.prizes[index] : null;
+    const record: Record<string, unknown> = {
+      orderId: free ? playRef.id : rzp,
+      orderNumber,
+      game,
+      won: !!p,
+      prizeIndex: index,
+      prizeType: p ? p.type : '',
+      points: p?.type === 'points' ? p.value : 0,
+      label: p ? playPrizeLabel(p) : '',
+      terms: p ? playPrizeTerms(p) : '',
+      couponCode: '',
+      playedAt: now,
+      ...(free ? { nonce } : {}),
+    };
+    if (p?.type === 'points') {
+      tx.create(db.collection('users').doc(uid).collection('rewardLedger').doc(`play_${playRef.id}`), {
+        currency: 'points',
+        amount: p.value,
+        kind: 'adjust',
+        source: 'play-win',
+        status: 'active',
+        unlockAt: now,
+        note: free ? 'Play & Win prize, free game' : `Play & Win prize, order ${orderNumber}`,
+        createdAt: now,
+        createdBy: 'server',
+      });
+    } else if (p?.type === 'gift') {
+      // A real item: nothing to issue now. The winner claims it with an address (play-gift-claim).
+      record.giftStatus = 'unclaimed';
+      record.expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + p.validDays * 86_400_000);
+    } else if (p) {
+      const code = playCouponCode(Array.from({ length: 6 }, () => randomInt(1 << 30)));
+      const expiresAt = admin.firestore.Timestamp.fromMillis(nowMs + p.validDays * 86_400_000);
+      tx.create(couponRef, {
+        code,
+        description: free ? 'Play & Win prize, free game' : `Play & Win prize, order ${orderNumber}`,
+        type: p.type,
+        value: p.value,
+        minOrderValue: p.minOrder,
+        maxDiscount: p.maxDiscount,
+        maxUses: 1,
+        usedCount: 0,
+        perUserLimit: 1,
+        validFrom: now,
+        validTo: expiresAt,
+        active: true,
+        showInBanner: false,
+        applicableCategories: [],
+        applicableSubcategories: [],
+        firstOrderOnly: false,
+        ownerUid: uid,
+        source: 'play-win',
+        orderId: free ? playRef.id : rzp,
+        createdAt: now,
+        updatedAt: now,
+      });
+      record.couponCode = code;
+      record.couponId = couponRef.id;
+      record.expiresAt = expiresAt;
+    }
+    tx.create(playRef, record);
+    return reply(playRef.id, record);
+  });
+}
+
+// ── Play & Win gifts ─────────────────────────────────────────────────────────
+// A won gift (a silver coin) is claimed by the winner with a delivery address:
+// users/<uid>/playWins/<playId>.giftStatus goes unclaimed → claimed and a
+// playGiftClaims/<uid>_<playId> record is made for the admins (pushed to their
+// phones). An admin approves, marks it shipped, or rejects it with a reason.
+
+const PLAY_ID = /^[\w-]{1,128}$/;
+
+/** The winner's claim: their own unclaimed, unexpired gift, plus where to send it. */
+export async function claimPlayGift(
+  db: admin.firestore.Firestore,
+  uid: string,
+  playId: string,
+  addressIn: unknown,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!PLAY_ID.test(playId)) return { status: 400, body: { error: 'invalid_play' } };
+  const checked = checkGiftAddress(addressIn);
+  if (checked.ok !== true) return { status: 400, body: { error: (checked as { error: string }).error } };
+  const address = (checked as { address: PlayGiftAddress }).address;
+  const playRef = db.collection('users').doc(uid).collection('playWins').doc(playId);
+  const claimRef = db.collection('playGiftClaims').doc(`${uid}_${playId}`);
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(playRef);
+    const d = snap.data();
+    if (!d || d.won !== true || d.prizeType !== 'gift') return { status: 404, body: { error: 'gift_not_found' } };
+    if (d.giftStatus !== 'unclaimed') return { status: 409, body: { error: 'already_claimed', giftStatus: d.giftStatus } };
+    if (millis(d.expiresAt) > 0 && millis(d.expiresAt) < Date.now()) return { status: 409, body: { error: 'claim_expired' } };
+    const now = admin.firestore.Timestamp.now();
+    tx.update(playRef, { giftStatus: 'claimed', claimedAt: now });
+    tx.create(claimRef, {
+      uid,
+      playId,
+      label: String(d.label || 'Gift'),
+      orderNumber: String(d.orderNumber || ''),
+      wonAt: d.playedAt || now,
+      address,
+      status: 'claimed',
+      claimedAt: now,
+    });
+    return { status: 200, body: { ok: true, giftStatus: 'claimed', label: String(d.label || 'Gift'), name: address.name } };
+  });
+  if (result.status === 200) {
+    // Best effort: the claim is saved even when no admin phone takes the push.
+    try {
+      const tokens = await tokensForRole(db, 'admin');
+      if (tokens.length) {
+        await admin.messaging().sendEachForMulticast({
+          tokens,
+          data: {
+            title: 'Play & Win gift claimed',
+            body: `${result.body.name} claimed ${result.body.label}. Check the address and approve it.`,
+            tag: `play-gift-${playId}`,
+            url: '/admin/commerce-settings?tab=play',
+          },
+        });
+      }
+    } catch (err) {
+      console.error('[notify-order] play gift push failed:', err instanceof Error ? err.message : err);
+    }
+  }
+  return result;
+}
+
+/** An admin's step on a gift claim: approve, shipped (with an optional tracking note) or reject (with a reason). */
+export async function reviewPlayGift(
+  db: admin.firestore.Firestore,
+  adminUid: string,
+  claimId: string,
+  decision: unknown,
+  noteIn: unknown,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!PLAY_ID.test(claimId)) return { status: 400, body: { error: 'invalid_claim' } };
+  if (decision !== 'approve' && decision !== 'shipped' && decision !== 'reject') {
+    return { status: 400, body: { error: 'decision must be approve|shipped|reject' } };
+  }
+  const note = String(noteIn || '').trim().slice(0, 200);
+  const claimRef = db.collection('playGiftClaims').doc(claimId);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(claimRef);
+    const c = snap.data();
+    if (!c) return { status: 404, body: { error: 'claim_not_found' } };
+    const from = String(c.status || '');
+    const allowed =
+      (decision === 'approve' && from === 'claimed') ||
+      (decision === 'shipped' && (from === 'claimed' || from === 'approved')) ||
+      (decision === 'reject' && (from === 'claimed' || from === 'approved'));
+    if (!allowed) return { status: 409, body: { error: `This gift is already ${from}.`, state: from } };
+    const to = decision === 'approve' ? 'approved' : decision === 'shipped' ? 'shipped' : 'rejected';
+    const now = admin.firestore.Timestamp.now();
+    const step = { status: to, [`${to}At`]: now, [`${to}By`]: adminUid, ...(note ? { [to === 'rejected' ? 'reason' : 'note']: note } : {}) };
+    tx.update(claimRef, step);
+    tx.update(db.collection('users').doc(String(c.uid)).collection('playWins').doc(String(c.playId)), {
+      giftStatus: to,
+      ...(note ? { giftNote: note } : {}),
+    });
+    return { status: 200, body: { ok: true, state: to } };
+  });
+}
+
+/**
  * Give, cancel or restore an order's scratch card, and keep a won prize in
  * line with the order (see planScratchReconcile). One transaction that also
  * re-reads the order, so a scratch racing a status change cannot leave an
@@ -2162,11 +2626,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const isPartnerReview = body.action === 'review-partner-earning';
   const isUpiClaim = body.action === 'upi-claim';
   const isUpiReview = body.action === 'review-upi-payment';
+  const isPlayWin = body.action === 'play-win';
+  const isGiftClaim = body.action === 'play-gift-claim';
+  const isGiftReview = body.action === 'play-gift-review';
   if (!orderId && !isRelease && !isPartnerRefresh && !isPartnerReview) return res.status(400).json({ error: 'orderId is required' });
   // An order id (and a card id, a document id under the caller's own user
   // document) is one path segment: a slash would reach another document.
   if (orderId && !/^[\w-]{1,128}$/.test(orderId)) return res.status(400).json({ error: 'invalid orderId' });
-  if (!isReconcile && !isRelease && !isScratch && !isPartnerRefresh && !isCoinReveal && !isPartnerReview && !isUpiClaim && !isUpiReview) {
+  if (!isReconcile && !isRelease && !isScratch && !isPartnerRefresh && !isCoinReveal && !isPartnerReview && !isUpiClaim && !isUpiReview && !isPlayWin && !isGiftClaim && !isGiftReview) {
     if (!audience || !['customer', 'admins', 'delivery'].includes(audience)) {
       return res.status(400).json({ error: 'audience must be customer|admins|delivery' });
     }
@@ -2278,6 +2745,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // Nothing was written: the card stays unscratched for another try.
       console.error('[notify-order] scratch-card failed:', err instanceof Error ? err.message : err);
       return res.status(503).json({ error: 'scratch_failed' });
+    }
+  }
+
+  if (isPlayWin) {
+    try {
+      // Always the caller's own order and payment (checked inside), or one of the caller's free games today.
+      const r = await playWinChance(db, callerUid, orderId, (body as { game?: unknown }).game, undefined, (body as { nonce?: unknown }).nonce);
+      return res.status(r.status).json(r.body);
+    } catch (err) {
+      console.error('[notify-order] play-win failed:', err instanceof Error ? err.message : err);
+      return res.status(503).json({ error: 'play_failed' });
+    }
+  }
+
+  if (isGiftClaim || isGiftReview) {
+    if (isGiftReview && !isAdmin) return res.status(403).json({ error: 'admins only' });
+    try {
+      // orderId carries the play id (claim, always the caller's own) or the claim id (review).
+      const r = isGiftClaim
+        ? await claimPlayGift(db, callerUid, orderId, (body as { address?: unknown }).address)
+        : await reviewPlayGift(db, callerUid, orderId, body.decision, (body as { note?: unknown }).note);
+      return res.status(r.status).json(r.body);
+    } catch (err) {
+      console.error(`[notify-order] ${body.action} failed:`, err instanceof Error ? err.message : err);
+      return res.status(503).json({ error: 'gift_failed' });
     }
   }
 

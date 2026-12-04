@@ -31,6 +31,7 @@ const FreeShippingBand = lazy(() => import("@/components/FreeShippingBand"));
 const TestimonialsCarousel = lazy(() => import("@/components/TestimonialsCarousel"));
 const CollectionBanner = lazy(() => import("@/components/CollectionBanner"));
 const YouTubeShowcase = lazy(() => import("@/components/YouTubeShowcase"));
+const PlayWinHomeBand = lazy(() => import("@/components/play/PlayWinHomeBand"));
 
 /**
  * Mounts a lazy section shortly before it scrolls into view. The placeholder
@@ -121,6 +122,12 @@ const Index = () => {
                 <CategoryShowcase />
               </Deferred>
             ))}
+          {/* Play & Win (client, 4 Dec 2026): its own block right after the categories; renders nothing while it is off. */}
+          {isOn("playWin") && (
+            <Suspense fallback={null}>
+              <PlayWinHomeBand />
+            </Suspense>
+          )}
           {HOME_BLOCKS.topDeals && <TopDeals />}
           {HOME_BLOCKS.bestSellers && <BestSellers />}
           {HOME_BLOCKS.shopFor && (

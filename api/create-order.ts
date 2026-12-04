@@ -1470,6 +1470,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const usable =
         coupon &&
         coupon.active &&
+        // A Play & Win prize code works only for the customer who won it.
+        (!coupon.ownerUid || coupon.ownerUid === uid) &&
         (!coupon.validFrom || coupon.validFrom <= now) &&
         (!coupon.validTo || coupon.validTo >= now) &&
         !(coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) &&

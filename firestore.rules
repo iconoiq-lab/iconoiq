@@ -122,6 +122,12 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // Play & Win results: written only by api/notify-order.ts (action play-win).
+      match /playWins/{orderId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow write: if false;
+      }
+
       // --- PAYMENT METHODS (Razorpay ready) ---
       match /paymentMethods/{methodId} {
         allow read: if isOwner(userId) || isAdmin();
@@ -607,6 +613,13 @@ service cloud.firestore {
     // (review-upi-payment, api/notify-order.ts). A pending claim never goes in
     // payments/, so it can never mark an order paid by itself.
     match /manualPayments/{paymentId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Play & Win gift claims (a won silver coin and where to send it): written only by
+    // api/notify-order.ts (play-gift-claim by the winner, play-gift-review by an admin).
+    match /playGiftClaims/{claimId} {
       allow read: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
       allow write: if false;
     }

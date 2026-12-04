@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { computeTotals, partnerAmount, periodFor, totalSharePercent, type LedgerEntry, type OrderLike } from '../src/lib/partnerShares';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { computeTotals, partnerAmount, periodFor, totalSharePercent, type LedgerEntry, type OrderLike } from '../src/lib/partnerShares.ts';
 
 const all = { from: null, to: null };
 
@@ -20,28 +21,28 @@ describe('business partner shares', () => {
 
   it('shares only paid store and dealer sales, minus expenses', () => {
     const t = computeTotals(orders, entries, all);
-    expect(t.storeSales).toBe(1000);
-    expect(t.dealerSales).toBe(2500);
-    expect(t.otherIncome).toBe(50000);
-    expect(t.expenses).toBe(1900);
-    expect(t.profit).toBe(1600);
+    assert.equal(t.storeSales, 1000);
+    assert.equal(t.dealerSales, 2500);
+    assert.equal(t.otherIncome, 50000);
+    assert.equal(t.expenses, 1900);
+    assert.equal(t.profit, 1600);
   });
 
   it('filters by period', () => {
     const t = computeTotals(orders, entries, { from: '2026-11-01', to: '2026-11-30' });
-    expect(t.expenses).toBe(1500);
-    expect(t.profit).toBe(2000);
+    assert.equal(t.expenses, 1500);
+    assert.equal(t.profit, 2000);
   });
 
   it('splits by share percent', () => {
-    expect(partnerAmount(2000, 60)).toBe(1200);
-    expect(partnerAmount(-1000, 25)).toBe(-250);
-    expect(totalSharePercent([{ sharePercent: 60 }, { sharePercent: 40 }])).toBe(100);
+    assert.equal(partnerAmount(2000, 60), 1200);
+    assert.equal(partnerAmount(-1000, 25), -250);
+    assert.equal(totalSharePercent([{ sharePercent: 60 }, { sharePercent: 40 }]), 100);
   });
 
   it('uses the Indian financial year', () => {
-    expect(periodFor('thisYear', new Date(2026, 10, 17))).toEqual({ from: '2026-04-01', to: '2027-03-31' });
-    expect(periodFor('thisYear', new Date(2027, 1, 1))).toEqual({ from: '2026-04-01', to: '2027-03-31' });
-    expect(periodFor('lastMonth', new Date(2026, 0, 15))).toEqual({ from: '2025-12-01', to: '2025-12-31' });
+    assert.deepEqual(periodFor('thisYear', new Date(2026, 10, 17)), { from: '2026-04-01', to: '2027-03-31' });
+    assert.deepEqual(periodFor('thisYear', new Date(2027, 1, 1)), { from: '2026-04-01', to: '2027-03-31' });
+    assert.deepEqual(periodFor('lastMonth', new Date(2026, 0, 15)), { from: '2025-12-01', to: '2025-12-31' });
   });
 });

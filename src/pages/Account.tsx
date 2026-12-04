@@ -57,7 +57,9 @@ import {
   Store,
   BadgeCheck,
   GraduationCap,
+  Gift,
 } from 'lucide-react';
+import { usePlayWinOn } from '@/hooks/usePlayWinOn';
 import { SmartImage } from "@/components/ui/smart-image";
 
 const HEADING_FONT = { fontFamily: 'var(--font-heading)', fontStretch: 'var(--font-heading-stretch)' } as const;
@@ -811,6 +813,7 @@ const AccountPage = () => {
   // /wallet holds rewards and gift cards: the link stays while either exists, labelled for what is there.
   const walletOn = isAnyOn(['rewards', 'giftCards']);
   const walletLabel = useWalletLabel();
+  const playWinOn = usePlayWinOn();
   const dealer = useDealer();
   const dealersOn = isOn('dealers');
   const approvedDealer = dealersOn && dealer.record?.status === 'approved';
@@ -899,6 +902,7 @@ const AccountPage = () => {
   const menuItems = [
     { id: 'orders', label: 'My orders', icon: Package, path: '/account' },
     ...(walletOn ? [{ id: 'wallet', label: walletLabel, icon: Wallet, path: '/wallet' }] : []),
+    ...(playWinOn ? [{ id: 'play', label: 'Play & Win', icon: Gift, path: '/play' }] : []),
     ...(isPartner ? [{ id: 'partner', label: 'Partner area', icon: GraduationCap, path: '/account/partner' }] : []),
     ...(programmeEntry ? [{ id: 'dealer', label: 'Dealer & partner programme', icon: Store, path: '/dealer' }] : []),
     ...(isOn('videoCalls') ? [{ id: 'videocalls', label: 'My video calls', icon: Video, path: '/my-video-calls' }] : []),
@@ -913,6 +917,7 @@ const AccountPage = () => {
   const accountMenu: { label: string; icon: typeof Package; href: string; approved?: boolean }[] = [
     { label: 'My orders', icon: Package, href: '/account/orders' },
     ...(walletOn ? [{ label: walletLabel, icon: Wallet, href: '/wallet' }] : []),
+    ...(playWinOn ? [{ label: 'Play & Win', icon: Gift, href: '/play' }] : []),
     ...(isPartner ? [{ label: 'Partner area', icon: GraduationCap, href: '/account/partner', approved: partnerStatus === 'approved' }] : []),
     ...(programmeEntry ? [{ label: 'Dealer & partner programme', icon: Store, href: '/dealer', approved: approvedDealer }] : []),
     ...(isOn('videoCalls') ? [{ label: 'My video calls', icon: Video, href: '/my-video-calls' }] : []),

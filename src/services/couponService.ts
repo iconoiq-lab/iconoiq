@@ -55,6 +55,9 @@ export interface Coupon {
   partner?: boolean;
   /** The partner is using their own code (family discount). */
   partnerFamily?: boolean;
+  /** A Play & Win prize: only this customer can use it (source 'play-win'). */
+  ownerUid?: string;
+  source?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -337,6 +340,8 @@ export const validateCoupon = async (
     return { valid: false, reason: 'Coupon code does not exist' };
   }
   if (!coupon.active) return { valid: false, reason: 'This coupon is inactive' };
+  // A Play & Win prize code belongs to the customer who won it (the server checks this too).
+  if (coupon.ownerUid && coupon.ownerUid !== userId) return { valid: false, reason: 'This code belongs to another customer' };
 
   const now = new Date();
   if (coupon.validFrom && coupon.validFrom.toDate() > now) {

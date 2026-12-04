@@ -161,7 +161,8 @@ const AdminCoupons = () => {
 
   useEffect(() => {
     const unsub = subscribeCoupons((data) => {
-      setItems(data);
+      // Play & Win prize codes (one per winner) live in Commerce settings > Play & Win.
+      setItems(data.filter((c) => c.source !== 'play-win'));
       setLoading(false);
     });
     return unsub;
