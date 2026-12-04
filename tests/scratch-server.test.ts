@@ -310,3 +310,16 @@ test('a card whose order is missing or not the caller\'s is cancelled, not scrat
   assert.deepEqual([g.status, g.body.reason], [409, 'order-missing']);
   assert.equal(gone.read(prizePath), undefined);
 });
+
+test('Play & Win: a cancelled order takes back its game points, switches off its unused code and closes an unclaimed gift', async () => {
+  const db = shop();
+  const play = `users/${UID}/playWins/${RZP}`;
+  const pts = `users/${UID}/rewardLedger/play_${RZP}`;
+  db.applySet(play, { won: true, couponId: 'c1', giftStatus: 'unclaimed' }, false);
+  db.applySet(pts, { currency: 'points', amount: 10, kind: 'adjust', status: 'active' }, false);
+  db.applySet('coupons/c1', { code: 'PW1', active: true, usedCount: 0, ownerUid: UID }, false);
+  await setStatus(db, 'cancelled');
+  assert.deepEqual([db.read(pts)!.status, db.read(pts)!.voidReason], ['void', 'order-cancelled']);
+  assert.equal(db.read('coupons/c1')!.active, false);
+  assert.equal(db.read(play)!.giftStatus, 'rejected');
+});

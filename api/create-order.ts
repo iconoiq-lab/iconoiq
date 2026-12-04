@@ -35,6 +35,8 @@ import { createHash, randomBytes } from 'node:crypto';
  *   rw_points / rw_pv / rw_cashback   points spent, their rupee value, cashback spent
  *   rw_partner  "uid|CODE|sales|units|f|savings" when an academy partner's code
  *               was used (f = 1 for the partner's own family discount)
+ *   rw_pwc     the coupon doc id of a Play & Win prize code; verify-payment
+ *              marks it used so it can never be used twice
  * api/verify-payment.ts copies them into payments/<razorpay order id>, the
  * record an order document must be created against.
  *
@@ -1368,6 +1370,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   let serverTotal: number;
   let quote: DealerQuote;
   let partnerUse: PartnerCodeUse | null = null;
+  // A Play & Win prize code's doc id: verify-payment marks it used on the server.
+  let playCouponId = '';
   // Kept for the rewards step, which prices after the coupon and delivery.
   let parts = {
     subtotal: 0,
@@ -1477,7 +1481,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         !(coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) &&
         subtotal >= (coupon.minOrderValue || 0) &&
         couponCoversCart(coupon, products);
-      if (usable) discount = couponDiscount(coupon, subtotal);
+      if (usable) {
+        discount = couponDiscount(coupon, subtotal);
+        if (coupon.ownerUid) playCouponId = String(found.document.name).split('/').pop() || '';
+      }
       // Not a store coupon: maybe an academy partner's code (coupons win a clash).
       if (!coupon) {
         try {
@@ -1613,6 +1620,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           rw_cashback: String(redemption.cashback),
         }
       : {}),
+    ...(playCouponId ? { rw_pwc: playCouponId } : {}),
     ...(partnerUse ? { rw_partner: partnerNote(partnerUse, parts.subtotal, redemption, items) } : {}),
   };
 

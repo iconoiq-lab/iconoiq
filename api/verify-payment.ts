@@ -358,6 +358,10 @@ async function recordPayment(
     const spends = (['points', 'cashback'] as const).filter((c) => want[c] > 0);
     const snaps: firestore.DocumentSnapshot[] = [];
     for (const currency of spends) snaps.push(await tx.get(ledger.doc(`spend_${razorpayOrderId}_${currency}`)));
+    // A Play & Win prize code is single use: marked used here, on the server, so
+    // skipping the browser's own "used" step cannot keep it alive.
+    const pwc = String(notes.rw_pwc || '');
+    const pwcSnap = /^[\w-]{1,128}$/.test(pwc) ? await tx.get(db.collection('coupons').doc(pwc)) : null;
 
     tx.set(
       db.collection('payments').doc(razorpayOrderId),
@@ -380,6 +384,11 @@ async function recordPayment(
       },
       { merge: true },
     );
+
+    const pwcData = pwcSnap?.data();
+    if (pwcSnap && pwcData && pwcData.ownerUid === uid) {
+      tx.update(pwcSnap.ref, { usedCount: Math.max(whole(pwcData.usedCount), 1), active: false, usedAt: now });
+    }
 
     spends.forEach((currency, i) => {
       const snap = snaps[i];

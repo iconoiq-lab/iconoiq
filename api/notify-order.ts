@@ -1518,6 +1518,9 @@ export async function reconcileRewards(
   // 4c. Lakshmi coin card: silver or gold, decided once when the order is paid (see reconcileCoinGift).
   changed.push(...(await reconcileCoinGift(db, uid, rzp)));
 
+  // 4d. Play & Win prize from this order's bonus game: taken back when the order ends.
+  if (ended) changed.push(...(await voidPlayPrize(db, uid, rzp, status, now)));
+
   // 4b. Academy partner commission on this order (see reconcilePartner).
   if (payment.partnerUid && payment.partnerCode) {
     const p = await reconcilePartner(db, orderId, rzp, order, payment, now);
@@ -2060,6 +2063,7 @@ export async function playWinChance(
     const nowMs = Date.now();
     let playRef: admin.firestore.DocumentReference;
     let orderNumber: string;
+    let pointsUnlockAt: admin.firestore.Timestamp | null = null;
     if (free) {
       if (!s.enabled || s.freePerDay < 1) return { status: 409, body: { error: 'no_chance' } };
       const refs = freePlayIds(playDayKey(nowMs), s.freePerDay).map((id) => plays.doc(id));
@@ -2091,6 +2095,10 @@ export async function playWinChance(
       });
       if (!open) return { status: 409, body: { error: 'no_chance' } };
       orderNumber = String(order.orderId || rzp).slice(0, 40);
+      // Points from an order's game unlock like the order's earned points (after the return window).
+      const rw = await tx.get(db.collection('siteSettings').doc('rewards'));
+      const unlockDays = normaliseRewardSettings(rw.exists ? (rw.data() as Partial<RewardSettings>) : null).unlockDays;
+      pointsUnlockAt = admin.firestore.Timestamp.fromMillis(unlockAtMs(nowMs, order.deliveredAt, unlockDays));
     }
     const total = playTotalWeight(s);
     const index = total > 0 ? drawPlayPrize(s, roll(total)) : -1;
@@ -2117,7 +2125,8 @@ export async function playWinChance(
         kind: 'adjust',
         source: 'play-win',
         status: 'active',
-        unlockAt: now,
+        unlockAt: pointsUnlockAt || now,
+        ...(free ? {} : { razorpayOrderId: rzp }),
         note: free ? 'Play & Win prize, free game' : `Play & Win prize, order ${orderNumber}`,
         createdAt: now,
         createdBy: 'server',
@@ -2158,6 +2167,46 @@ export async function playWinChance(
     }
     tx.create(playRef, record);
     return reply(playRef.id, record);
+  });
+}
+
+/**
+ * An order's bonus game must not outlive the order: when it is cancelled,
+ * returned or refunded, its points are voided, an unused prize code is switched
+ * off and an unclaimed gift is closed. Free daily games are not tied to orders.
+ */
+async function voidPlayPrize(
+  db: admin.firestore.Firestore,
+  uid: string,
+  rzp: string,
+  status: string,
+  now: admin.firestore.Timestamp,
+): Promise<string[]> {
+  const playRef = db.collection('users').doc(uid).collection('playWins').doc(rzp);
+  const pointsRef = db.collection('users').doc(uid).collection('rewardLedger').doc(`play_${rzp}`);
+  return db.runTransaction(async (tx) => {
+    const play = await tx.get(playRef);
+    const pts = await tx.get(pointsRef);
+    const d = play.data();
+    if (!d || d.won !== true) return [];
+    const couponRef = typeof d.couponId === 'string' && d.couponId ? db.collection('coupons').doc(d.couponId) : null;
+    const coupon = couponRef ? await tx.get(couponRef) : null;
+    const out: string[] = [];
+    const reason = `order-${status}`;
+    if (pts.exists && pts.data()?.status === 'active') {
+      tx.update(pointsRef, { status: 'void', voidedAt: now, voidedBy: 'server', voidReason: reason });
+      out.push(`${pointsRef.id}:void`);
+    }
+    const c = coupon?.data();
+    if (couponRef && c && c.active === true && whole(c.usedCount) === 0) {
+      tx.update(couponRef, { active: false, voidReason: reason, updatedAt: now });
+      out.push(`coupon:${couponRef.id}:off`);
+    }
+    if (d.giftStatus === 'unclaimed') {
+      tx.update(playRef, { giftStatus: 'rejected', giftNote: 'The order was cancelled' });
+      out.push(`playWins/${rzp}:gift-closed`);
+    }
+    return out;
   });
 }
 

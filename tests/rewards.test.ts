@@ -196,3 +196,12 @@ test('cartKey merges lines per product and ignores order', () => {
   assert.equal(a, b);
   assert.notEqual(cartKey([{ productId: 'a', quantity: 1 }]), a);
 });
+
+test('client rule: 2 points per ₹500 (0.4 per ₹100) and 1 point = ₹2', () => {
+  const s = normaliseRewardSettings({ enabled: true, pointsPer100: 0.4, pointValue: 2 });
+  assert.equal(s.pointsPer100, 0.4);
+  assert.equal(pointsForBase(500, s), 2);
+  assert.equal(pointsForBase(3500, s), 14);
+  assert.equal(pointsForBase(499, s), 1);
+  assert.equal(s.pointValue, 2);
+});

@@ -40,10 +40,10 @@ import { GIFT_STEP, PrizeCard } from '@/components/play/PrizeCard';
 import { GiftClaimDialog } from '@/components/play/GiftClaimDialog';
 import { Button } from '@/components/ui/button';
 
-const GAME_NAMES: Record<PlayGame, { label: string; icon: typeof Dices }> = {
-  wheel: { label: 'Spin the wheel', icon: RotateCw },
-  slot: { label: 'Slot machine', icon: Dices },
-  scratch: { label: 'Scratch card', icon: Ticket },
+const GAME_NAMES: Record<PlayGame, { label: string; short: string; icon: typeof Dices }> = {
+  wheel: { label: 'Spin the wheel', short: 'Wheel', icon: RotateCw },
+  slot: { label: 'Slot machine', short: 'Slot', icon: Dices },
+  scratch: { label: 'Scratch card', short: 'Scratch', icon: Ticket },
 };
 
 /** Development only (`/play?demo=1`): fake chances and a local draw, for screenshots without a signed-in buyer. */
@@ -365,7 +365,8 @@ const PlayWin = () => {
                   )}
                 >
                   <G.icon aria-hidden="true" className="size-4 shrink-0" />
-                  <span className="truncate">{G.label}</span>
+                  <span className="truncate sm:hidden">{G.short}</span>
+                  <span className="hidden truncate sm:inline">{G.label}</span>
                 </button>
               );
             })}

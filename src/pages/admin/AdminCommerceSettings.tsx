@@ -957,7 +957,7 @@ const RewardsTab = () => {
           <Switch id="rw-enabled" aria-describedby="rw-enabled-hint" checked={s.enabled} onCheckedChange={(v) => setS({ ...s, enabled: v })} />
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {field('pointsPer100', 'Points per ₹100 spent', 'On products paid for, once the order is delivered.')}
+          {field('pointsPer100', 'Points per ₹100 spent', 'On products paid for, once the order is delivered. 2 points per ₹500 = 0.4.', 0.1)}
           {field('pointValue', 'Value of 1 point (₹)', 'What a point is worth at checkout.', 0.5)}
           {field('unlockDays', 'Days until points unlock', `Never sooner than the ${RETURN_WINDOW_DAYS}-day return window.`)}
           {field('maxPointsPercent', 'Max % of products payable with points', 'Wallet cashback has no cap.')}
