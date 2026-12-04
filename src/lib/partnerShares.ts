@@ -37,6 +37,8 @@ export interface OrderLike {
   status: string;
   paymentStatus?: string;
   pricing?: 'dealer';
+  /** Set when a no-investment partner's code was used (the server copies it onto the order). */
+  partnerCode?: string;
   /** yyyy-mm-dd */
   date: string;
 }
@@ -62,16 +64,21 @@ export interface Totals {
   profit: number;
   storeOrders: number;
   dealerOrders: number;
+  /** Part of storeSales: website orders that used a no-investment partner's code. */
+  partnerCodeSales: number;
+  partnerCodeOrders: number;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export function computeTotals(orders: OrderLike[], entries: LedgerEntry[], period: Period): Totals {
   let storeSales = 0, dealerSales = 0, otherIncome = 0, expenses = 0, storeOrders = 0, dealerOrders = 0;
+  let partnerCodeSales = 0, partnerCodeOrders = 0;
   for (const o of orders) {
     if (o.paymentStatus !== 'paid' || NOT_INCOME.has(o.status) || !inPeriod(o.date, period)) continue;
     const t = Number(o.total) || 0;
     if (o.pricing === 'dealer') { dealerSales += t; dealerOrders++; } else { storeSales += t; storeOrders++; }
+    if (o.pricing !== 'dealer' && o.partnerCode) { partnerCodeSales += t; partnerCodeOrders++; }
   }
   for (const e of entries) {
     if (!inPeriod(e.date, period)) continue;
@@ -89,6 +96,8 @@ export function computeTotals(orders: OrderLike[], entries: LedgerEntry[], perio
     profit: round2(storeSales + dealerSales - expenses),
     storeOrders,
     dealerOrders,
+    partnerCodeSales: round2(partnerCodeSales),
+    partnerCodeOrders,
   };
 }
 

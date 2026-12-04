@@ -89,7 +89,7 @@ export default function AdminBusinessPartners() {
   const period = useMemo(() => periodFor(periodKey), [periodKey]);
   const orderRows: OrderLike[] = useMemo(() => orders.map((o) => {
     const d = toDate(o.createdAt);
-    return { total: o.total, status: o.status, paymentStatus: o.paymentStatus, pricing: o.pricing, date: d ? isoDate(d) : '' };
+    return { total: o.total, status: o.status, paymentStatus: o.paymentStatus, pricing: o.pricing, partnerCode: (o as { partnerCode?: string }).partnerCode, date: d ? isoDate(d) : '' };
   }), [orders]);
   const totals = useMemo(() => computeTotals(orderRows, entries, period), [orderRows, entries, period]);
   const shareTotal = totalSharePercent(partners);
@@ -189,6 +189,13 @@ export default function AdminBusinessPartners() {
         <StatTile label="Expenses" value={formatINR(totals.expenses)} tone="down" />
         <StatTile label="Profit to share" value={formatINR(totals.profit)} hint="Store + dealer - expenses" tone="main" />
         <StatTile label="Other income" value={formatINR(totals.otherIncome)} hint="Not shared" />
+      </section>
+
+      {/* ---- Where the website sales came from ---- */}
+      <section aria-label="Sales by channel" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatTile label="Direct customers" value={formatINR(Math.max(0, totals.storeSales - totals.partnerCodeSales))} hint="Store sales without a partner code" />
+        <StatTile label="Through partner codes" value={formatINR(totals.partnerCodeSales)} hint={`${totals.partnerCodeOrders} orders with a no-investment partner's code`} />
+        <StatTile label="Dealers" value={formatINR(totals.dealerSales)} hint="Dealer prices + dealer entries" />
       </section>
 
       {/* ---- Partners ---- */}

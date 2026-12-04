@@ -362,6 +362,10 @@ async function recordPayment(
     // skipping the browser's own "used" step cannot keep it alive.
     const pwc = String(notes.rw_pwc || '');
     const pwcSnap = /^[\w-]{1,128}$/.test(pwc) ? await tx.get(db.collection('coupons').doc(pwc)) : null;
+    // Two checkouts paid at once with the same code: the second is flagged on
+    // its payment record so the shop sees it on the order.
+    const pwcData = pwcSnap?.data();
+    const pwcReused = !!(pwcSnap && pwcData && pwcData.usedBy && pwcData.usedBy !== razorpayOrderId);
 
     tx.set(
       db.collection('payments').doc(razorpayOrderId),
@@ -378,6 +382,7 @@ async function recordPayment(
         ...(notes.rw_sub != null && String(notes.rw_sub) !== '' ? { subtotal: money(notes.rw_sub) } : {}),
         ...(notes.rw_dealer === '1' ? { dealer: true, regularSubtotal: money(notes.rw_regular) } : {}),
         ...partnerFieldsFromNote(notes.rw_partner),
+        ...(pwcReused ? { playCodeReused: String(notes.rw_pwc) } : {}),
         status: 'verified',
         verifiedAt: now,
         source: 'verify-payment',
@@ -385,9 +390,8 @@ async function recordPayment(
       { merge: true },
     );
 
-    const pwcData = pwcSnap?.data();
-    if (pwcSnap && pwcData && pwcData.ownerUid === uid) {
-      tx.update(pwcSnap.ref, { usedCount: Math.max(whole(pwcData.usedCount), 1), active: false, usedAt: now });
+    if (pwcSnap && pwcData && pwcData.ownerUid === uid && !pwcReused) {
+      tx.update(pwcSnap.ref, { usedCount: Math.max(whole(pwcData.usedCount), 1), active: false, usedAt: now, usedBy: razorpayOrderId });
     }
 
     spends.forEach((currency, i) => {

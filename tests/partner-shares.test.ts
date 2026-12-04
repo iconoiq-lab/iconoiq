@@ -46,3 +46,17 @@ describe('business partner shares', () => {
     assert.deepEqual(periodFor('lastMonth', new Date(2026, 0, 15)), { from: '2025-12-01', to: '2025-12-31' });
   });
 });
+
+it('sales through a no-investment partner code are counted inside store sales', () => {
+  const t = computeTotals(
+    [
+      { total: 1000, status: 'delivered', paymentStatus: 'paid', date: '2026-12-01' },
+      { total: 500, status: 'delivered', paymentStatus: 'paid', partnerCode: 'ANU1', date: '2026-12-02' },
+      { total: 700, status: 'cancelled', paymentStatus: 'paid', partnerCode: 'ANU1', date: '2026-12-02' },
+      { total: 900, status: 'delivered', paymentStatus: 'paid', pricing: 'dealer', partnerCode: 'X', date: '2026-12-02' },
+    ],
+    [],
+    { from: null, to: null },
+  );
+  assert.deepEqual([t.storeSales, t.partnerCodeSales, t.partnerCodeOrders, t.dealerSales], [1500, 500, 1, 900]);
+});
