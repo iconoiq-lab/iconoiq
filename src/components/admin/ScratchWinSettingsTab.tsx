@@ -117,7 +117,7 @@ export function ScratchWinSettingsTab() {
       </div>
       <div className="min-w-0 flex-1">
         <h2 className="text-base font-semibold text-foreground">Scratch &amp; Win</h2>
-        <p className="mt-0.5 text-xs text-muted-foreground">Placeholder values until the client confirms them.</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">Prizes and their chances on the scratch card.</p>
       </div>
       {saved?.enabled ? <StatusBadge tone="success" label="Live" dot pulse /> : <StatusBadge tone="neutral" label="Off" dot />}
     </div>

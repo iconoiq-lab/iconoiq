@@ -867,7 +867,7 @@ const RewardsTab = () => {
     return (
       <Section
         title="Loyalty points and cashback"
-        subtitle="Placeholder values until the client confirms its loyalty rules."
+        subtitle="Points customers earn on paid orders and spend at checkout."
         icon={Coins}
       >
         <Notice
@@ -944,7 +944,7 @@ const RewardsTab = () => {
     <div className="space-y-6">
       <Section
         title="Loyalty points and cashback"
-        subtitle="Placeholder values until the client confirms its loyalty rules."
+        subtitle="Points customers earn on paid orders and spend at checkout."
         icon={Coins}
       >
         <div className="flex items-center justify-between gap-4 mb-5">

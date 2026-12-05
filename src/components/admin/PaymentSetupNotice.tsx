@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { isOn } from '@/config/features';
 import { usePaymentSettings } from '@/hooks/usePaymentSettings';
 
 /**
@@ -10,7 +11,7 @@ import { usePaymentSettings } from '@/hooks/usePaymentSettings';
  */
 export function PaymentSetupNotice() {
   const { mode, loading } = usePaymentSettings();
-  if (loading || mode === 'upi') return null;
+  if (!isOn('manualUpi') || loading || mode === 'upi') return null;
   return (
     <div
       role="alert"

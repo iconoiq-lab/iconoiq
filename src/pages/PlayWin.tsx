@@ -400,7 +400,7 @@ const PlayWin = () => {
         </div>
       </header>
 
-      <main className="px-4 pb-20 pt-8 sm:px-6 lg:pt-14">
+      <main id="main" tabIndex={-1} className="px-4 pb-20 pt-8 outline-none sm:px-6 lg:pt-14">
         <div className="mx-auto mb-10 max-w-xl text-center">
           <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-primary">
             {wanted && wanted !== 'free' ? 'Thank you for shopping' : 'Free games every day'}

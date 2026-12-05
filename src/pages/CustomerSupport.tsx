@@ -323,7 +323,7 @@ const CustomerSupport = () => {
                               rel="noopener noreferrer"
                               className={`${LINK} tabular-nums`}
                             >
-                              +{contactInfo.whatsapp}
+                              {/^91\d{10}$/.test(contactInfo.whatsapp) ? `+91 ${contactInfo.whatsapp.slice(2, 7)} ${contactInfo.whatsapp.slice(7)}` : `+${contactInfo.whatsapp}`}
                             </a>
                           </dd>
                         </>

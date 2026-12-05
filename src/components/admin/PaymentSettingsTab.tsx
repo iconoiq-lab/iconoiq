@@ -18,6 +18,7 @@ import {
   type PaymentSettings,
 } from '@/lib/paymentMode';
 import { cn } from '@/lib/utils';
+import { isOn } from '@/config/features';
 
 const MODES: { value: PaymentMode; title: string; text: string; icon: typeof CreditCard }[] = [
   {
@@ -36,6 +37,32 @@ const MODES: { value: PaymentMode; title: string; text: string; icon: typeof Cre
 
 /** Admin > Commerce settings > Payments: which way customers pay (siteSettings/payment). */
 export function PaymentSettingsTab() {
+  if (!isOn('manualUpi')) return <RazorpayOnly />;
+  return <PaymentModes />;
+}
+
+/** Razorpay is the only way to pay in this store (FEATURES.manualUpi off). */
+function RazorpayOnly() {
+  return (
+    <section className="space-y-4 rounded-card border border-border bg-card p-4 shadow-sm sm:p-6">
+      <div>
+        <h2 className="text-base font-semibold text-foreground">How customers pay</h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">One way, confirmed automatically.</p>
+      </div>
+      <div className="flex gap-3 rounded-card border-2 border-primary bg-primary/5 p-4">
+        <CreditCard aria-hidden="true" className="mt-0.5 h-5 w-5 flex-shrink-0 text-primary" />
+        <div>
+          <p className="text-sm font-medium text-foreground">Razorpay</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Customers pay by UPI, card, net banking or wallet. Razorpay confirms each payment and the order moves on by itself; money reaches your bank on Razorpay&apos;s settlement schedule.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PaymentModes() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [s, setS] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);

@@ -86,6 +86,8 @@ const WEB_API_KEY = process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_AP
  * UPI details when UPI is on, null for Razorpay. Same rules as
  * src/lib/paymentMode.ts.
  */
+/** Copy of FEATURES.manualUpi (src/config/features.ts): off = Razorpay only, siteSettings/payment is not read. */
+export const MANUAL_UPI = false;
 export const UPI_ID = /^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,64}$/;
 export function upiSettings(doc: Record<string, any> | null): { upiId: string; payeeName: string } | 'not_set_up' | null {
   if (!doc || doc.mode !== 'upi') return null;
@@ -1327,7 +1329,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // ── Which way the shop takes money right now ──
   let upi: { upiId: string; payeeName: string } | null = null;
-  try {
+  if (MANUAL_UPI) try {
     const mode = upiSettings(await getDoc('siteSettings/payment'));
     if (mode === 'not_set_up') {
       console.error('[create-order] UPI mode is on but the UPI ID or payee name is missing');

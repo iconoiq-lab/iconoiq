@@ -46,7 +46,7 @@ function Panel({ status, children }: { status?: ReactNode; children: ReactNode }
         </div>
         <div className="min-w-0 flex-1">
           <h2 id="dealer-settings-title" className="text-base font-semibold text-foreground">Dealer membership</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">Placeholder values until the client confirms its dealer terms.</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">Margins and minimum order for approved dealers.</p>
         </div>
         {status}
       </div>

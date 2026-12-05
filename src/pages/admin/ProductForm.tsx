@@ -334,7 +334,7 @@ const ProductForm = () => {
   // Dynamic specifications
   const [specifications, setSpecifications] = useState<{ label: string; value: string }[]>([
     { label: 'Net quantity', value: '' },
-    { label: 'Key ingredients', value: '' },
+    { label: 'What is inside', value: '' },
     { label: 'How to use', value: '' },
   ]);
 

@@ -24,6 +24,7 @@ How to read the tables: **Default** is the value in `FEATURES` (shipped state). 
 | Testimonials | `testimonials` | on | S | Home-page testimonials section, Admin > Testimonials. The section also hides when there are no active testimonials. Real ones only. | `src/components/TestimonialsCarousel.tsx`, `src/pages/admin/AdminTestimonials.tsx`, `src/services/testimonialService.ts` |
 | Video stories | `videoStories` | on | S | Home-page YouTube showcase, Admin > Video stories. | `src/components/YouTubeShowcase.tsx`, `src/pages/admin/AdminVideos.tsx`, `src/services/homeContentService.ts` |
 | Gallery | `gallery` | on | S | Admin > Gallery only. `InstagramGallery` exists but no page mounts it, so this adds no home-page section. | `src/pages/admin/AdminGallery.tsx`, `src/services/galleryService.ts`, `src/components/InstagramGallery.tsx` |
+| UPI QR with screenshot | `manualUpi` | off | S | A second payment way: UPI QR, the customer uploads the UTR and a screenshot, the admin approves by hand. Off = Razorpay only. Keep `MANUAL_UPI` in `api/create-order.ts` the same. | `src/lib/paymentMode.ts`, `src/components/checkout/UpiPayDialog.tsx`, `src/components/admin/PaymentSettingsTab.tsx`, `api/create-order.ts` |
 
 ## Runtime settings (money features)
 

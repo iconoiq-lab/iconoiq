@@ -12,7 +12,7 @@
 export type FeatureKey =
   | 'deliveryPartners' | 'silverPricing' | 'dealers' | 'rewards' | 'scratchWin' | 'playWin'
   | 'giftCards' | 'videoCalls' | 'newsletter' | 'whatsappInbox' | 'whatsappOtp' | 'whatsappEnquiry'
-  | 'aiImagePrompts' | 'testimonials' | 'videoStories' | 'gallery';
+  | 'aiImagePrompts' | 'testimonials' | 'videoStories' | 'gallery' | 'manualUpi';
 
 export const FEATURES: Record<FeatureKey, boolean> = {
   deliveryPartners: false,
@@ -31,6 +31,7 @@ export const FEATURES: Record<FeatureKey, boolean> = {
   testimonials: true,
   videoStories: true,
   gallery: true,
+  manualUpi: false, // Client 2026-12-05: Razorpay only, payments must confirm automatically. Copy: MANUAL_UPI in api/create-order.ts
 };
 
 export interface FeatureInfo {
@@ -55,6 +56,7 @@ export const FEATURE_INFO: Record<FeatureKey, FeatureInfo> = {
   aiImagePrompts: { label: 'AI image prompts', description: 'Admin > AI prompts: writes banner image prompts with Gemini (needs GEMINI_API_KEY).' },
   testimonials: { label: 'Testimonials', description: 'Home-page testimonials section and Admin > Testimonials. Real testimonials only; the section hides when there are none.' },
   videoStories: { label: 'Video stories', description: 'Home-page YouTube showcase and Admin > Video stories.' },
+  manualUpi: { label: 'UPI QR with screenshot', description: 'A second payment way: the customer scans a UPI QR and uploads the UTR and a screenshot; the admin approves each payment by hand. Off = Razorpay only (automatic confirmation) and Admin > Payments shows only Razorpay. Keep MANUAL_UPI in api/create-order.ts the same.' },
   gallery: { label: 'Gallery', description: 'Admin > Gallery (upload and arrange gallery images). The home-page gallery component (InstagramGallery) exists but is not placed on the home page, so this switch adds no home-page section.' },
 };
 

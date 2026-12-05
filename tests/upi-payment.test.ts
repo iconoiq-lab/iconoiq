@@ -112,3 +112,9 @@ test('an order saved under another customer is never approved', async () => {
   assert.equal((await reviewUpiPayment(asDb(db), 'admin1', ID, 'approve', '')).status, 409);
   assert.equal(db.read(`payments/${ID}`), undefined);
 });
+
+test('the server copy of the UPI switch matches FEATURES.manualUpi', async () => {
+  const { FEATURES } = await import('../src/config/features.ts');
+  const { MANUAL_UPI } = await import('../api/create-order.ts');
+  assert.equal(MANUAL_UPI, FEATURES.manualUpi);
+});
