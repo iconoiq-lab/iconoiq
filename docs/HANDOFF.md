@@ -45,10 +45,10 @@ Last updated: 2026-12-05 (live = 13b3065, Vercel success: gift scratch cards, Pl
 |---|---|---|---|
 | 0 | Client's admin sets the Play & Win / Rewards / Partners values (State > Play & Win). Note: free daily games draw from the same prize pool, so a SILVER COIN prize there needs a very low weight (sign-up farming); if the client wants coins only from order games, that is a small code change | No | Low |
 | 1 | WhatsApp: put `WHATSAPP_TOKEN` + `WHATSAPP_PHONE_ID` (Meta WhatsApp Business API) on Vercel, redeploy, then switch `whatsappOtp` back on in `src/config/features.ts` | No | Medium |
-| 2 | Razorpay: Javani's account REJECTED iconoiq.com. Only if the owner wants cards: a new Razorpay account for ICONOIQ (owner's KYC), then swap the keys on Vercel | No | High |
+| 2 | Razorpay: code is done and tested end to end in TEST mode on 2026-12-05 (test keys in git-ignored `.env.local`; `npx tsx scripts/qa/razorpay-test-checkout.mjs` with the dev server on :5199: create-order, checkout modal, Netbanking mock bank Success, verify-payment 200, payments doc written then removed). To go live: the owner's own ICONOIQ Razorpay account (KYC) gives LIVE keys -> put `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `VITE_RAZORPAY_KEY_ID` on Vercel Production, redeploy, then Admin > Payments mode = Razorpay and one Rs 1 real order. Never put test keys on Production | No | High |
 | 3 | Pre-launch: change the admin@iconoiq.com password, send social links (`BRAND.social`); client content: About story, real product photos, policy review + effective dates | No | Low |
 
-**Message for the next chat:** `Read docs/HANDOFF.md and do Next step 2 (Razorpay) once the owner has the new ICONOIQ Razorpay keys`.
+**Message for the next chat:** `Read docs/HANDOFF.md and do Next step 2 (Razorpay go-live) once the owner has the LIVE keys of the new ICONOIQ Razorpay account`.
 
 ## Waiting on the client or the user
 
