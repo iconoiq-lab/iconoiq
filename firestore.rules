@@ -344,8 +344,10 @@ service cloud.firestore {
     match /coupons/{couponId} {
       allow read: if true;
       allow create, delete: if isAdmin();
+      // A Play & Win prize code (ownerUid set) is marked used only by the server.
       allow update: if isAdmin() || (
         isAuthenticated()
+        && !('ownerUid' in resource.data)
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['usedCount', 'updatedAt'])
         && request.resource.data.usedCount == resource.data.usedCount + 1

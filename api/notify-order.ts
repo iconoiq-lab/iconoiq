@@ -2191,6 +2191,10 @@ async function voidPlayPrize(
     if (!d || d.won !== true) return [];
     const couponRef = typeof d.couponId === 'string' && d.couponId ? db.collection('coupons').doc(d.couponId) : null;
     const coupon = couponRef ? await tx.get(couponRef) : null;
+    // A gift claimed but not yet shipped is closed too, so no coin goes out for a cancelled order.
+    const claimRef = db.collection('playGiftClaims').doc(`${uid}_${rzp}`);
+    const openClaim = d.giftStatus === 'claimed' || d.giftStatus === 'approved';
+    const claim = openClaim ? await tx.get(claimRef) : null;
     const out: string[] = [];
     const reason = `order-${status}`;
     if (pts.exists && pts.data()?.status === 'active') {
@@ -2202,9 +2206,14 @@ async function voidPlayPrize(
       tx.update(couponRef, { active: false, voidReason: reason, updatedAt: now });
       out.push(`coupon:${couponRef.id}:off`);
     }
-    if (d.giftStatus === 'unclaimed') {
+    if (d.giftStatus === 'unclaimed' || openClaim) {
       tx.update(playRef, { giftStatus: 'rejected', giftNote: 'The order was cancelled' });
       out.push(`playWins/${rzp}:gift-closed`);
+    }
+    const cs = claim?.data()?.status;
+    if (claim?.exists && (cs === 'claimed' || cs === 'approved')) {
+      tx.update(claimRef, { status: 'rejected', rejectedAt: now, rejectedBy: 'server', reason: 'The order was cancelled' });
+      out.push(`playGiftClaims/${claimRef.id}:rejected`);
     }
     return out;
   });

@@ -323,3 +323,14 @@ test('Play & Win: a cancelled order takes back its game points, switches off its
   assert.equal(db.read('coupons/c1')!.active, false);
   assert.equal(db.read(play)!.giftStatus, 'rejected');
 });
+
+test('Play & Win: a cancelled order closes a gift that was claimed but not shipped, and its admin claim', async () => {
+  const db = shop();
+  const play = `users/${UID}/playWins/${RZP}`;
+  const claim = `playGiftClaims/${UID}_${RZP}`;
+  db.applySet(play, { won: true, prizeType: 'gift', giftStatus: 'approved' }, false);
+  db.applySet(claim, { uid: UID, playId: RZP, status: 'approved' }, false);
+  await setStatus(db, 'cancelled');
+  assert.equal(db.read(play)!.giftStatus, 'rejected');
+  assert.deepEqual([db.read(claim)!.status, db.read(claim)!.reason], ['rejected', 'The order was cancelled']);
+});

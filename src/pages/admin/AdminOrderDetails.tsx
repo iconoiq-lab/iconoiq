@@ -197,6 +197,8 @@ interface PaymentRecord {
   dealer?: boolean;
   /** Dealer-priced orders only: what the items would have cost at regular prices. */
   regularSubtotal?: number;
+  /** A Play & Win prize code that another paid order had already used (two checkouts at once). */
+  playCodeReused?: string;
 }
 
 type PaymentLookup =
@@ -773,6 +775,9 @@ const AdminOrderDetails = () => {
     }
     // Which price list was charged, either way round: an order saved as dealer-priced that
     // was paid at regular prices (or the other way) was changed after the payment.
+    if (record.playCodeReused) {
+      paymentIssues.push('Prize code used twice: another paid order already used this Play & Win code, so this discount was not due.');
+    }
     const chargedDealer = record.dealer === true;
     const savedDealer = order.pricing === 'dealer';
     if (chargedDealer !== savedDealer) {
