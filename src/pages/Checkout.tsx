@@ -51,6 +51,7 @@ import { BRAND } from '@/config/brand';
 import { isOn } from '@/config/features';
 import { CoinGiftPrompt } from '@/components/coin/CoinGiftDialog';
 import { PlayWinBar } from '@/components/play/PlayWinBar';
+import { OrderPointsPrompt } from '@/components/rewards/OrderPointsPrompt';
 import { useUpiPayDialog } from '@/components/checkout/UpiPayDialog';
 import { usePaymentSettings } from '@/hooks/usePaymentSettings';
 
@@ -2266,6 +2267,8 @@ const MobileCheckout = () => {
             </div>
             {/* The Lakshmi coin card pops up once the server has given this order a coin. */}
             <CoinGiftPrompt orderId={firestoreOrderId} />
+            {/* The points this order earns, on a scratch card (once per order). */}
+            <OrderPointsPrompt orderId={firestoreOrderId} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -3429,6 +3432,7 @@ const Checkout = () => {
           </div>
           {/* The Lakshmi coin card pops up once the server has given this order a coin. */}
           {showOrderSuccess && <CoinGiftPrompt orderId={firestoreOrderId} />}
+          {showOrderSuccess && <OrderPointsPrompt orderId={firestoreOrderId} />}
         </DialogContent>
       </Dialog>
       {upiDialog.element}

@@ -553,15 +553,16 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
   };
 
   const fulfil = async (c: ClaimRow, confirmed = false) => {
-    // Fresh figures first: never fulfil on a stale "qualifies".
-    await refreshPartnerFigures(c.partnerUid);
+    // Fresh figures first: never fulfil on a stale "qualifies". The spinner shows meanwhile.
+    setBusy(c.path);
+    await refreshPartnerFigures(c.partnerUid).catch(() => false);
     const q = check(c);
     if (q && !q.ok && !confirmed) {
+      setBusy(null);
       setConfirm({ claim: c, needs: q.needs, has: q.has });
       return;
     }
     setConfirm(null);
-    setBusy(c.path);
     try {
       await fulfilClaim(c.path, adminUid);
       toast.success('Marked fulfilled');
@@ -579,7 +580,7 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
         <Label htmlFor="show-done">Show fulfilled claims</Label>
       </div>
       {rows.length === 0 ? (
-        <EmptyState icon={Gift} as="h2" title={showDone ? 'No fulfilled claims yet' : 'No claims waiting'} description="Partners' perk and silver claims show up here." />
+        <EmptyState icon={Gift} as="h2" title={showDone ? 'No fulfilled claims yet' : 'No claims waiting'} description="Partners' payout requests (Redeem), perk and silver claims show up here." />
       ) : (
         <ul className={cn(PANEL, 'divide-y divide-border p-0 sm:p-0')}>
           {rows.map((c) => {
@@ -604,7 +605,7 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
                 </span>
                 {c.status === 'requested' && (
                   <Button size="sm" onClick={() => fulfil(c)} disabled={busy !== null} aria-label={`Mark ${claimTitle(c)} for ${r?.name ?? 'partner'} fulfilled`}>
-                    {busy === c.path ? <Spinner /> : <Check aria-hidden="true" />} Mark fulfilled
+                    {busy === c.path ? <Spinner /> : <Check aria-hidden="true" />} {c.perk === 'payout' ? 'Mark paid' : 'Mark fulfilled'}
                   </Button>
                 )}
               </li>

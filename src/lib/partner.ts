@@ -365,7 +365,9 @@ export function normalisePartnerSettings(raw: Partial<PartnerSettings> | null | 
 
 export interface ClaimLike {
   id: string;
-  perk: PerkId | 'silver';
+  perk: PerkId | 'silver' | 'payout';
+  /** A payout request: the rupees the partner asked for. */
+  amount?: number;
   index?: number;
   month?: string;
   from?: number;
@@ -385,6 +387,7 @@ export function claimQualifies(
   unlockedSales: number,
   s: Pick<PartnerSettings, 'perks' | 'silverStep'>,
 ): { ok: boolean; needs: number } {
+  if (c.perk === 'payout') return { ok: true, needs: 0 };
   const needs = c.perk === 'silver' ? (Number(c.to) || 0) * s.silverStep : s.perks[c.perk]?.unlockAt ?? 0;
   return { ok: (Number(unlockedSales) || 0) >= needs, needs };
 }

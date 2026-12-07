@@ -174,8 +174,15 @@ const DealerProgramme: React.FC = () => {
   }, [user]);
 
   const asked = params.get('track');
-  const track: Track =
-    asked === 'partner' || asked === 'stockist' ? asked : partner.record && !dealer.record ? 'partner' : 'stockist';
+  // Stockist on hold (its admin switch off) and this customer never applied: show only the partner track.
+  const partnerOnly = ready && !settings.enabled && !dealer.record && (partner.settings.enabled || Boolean(partner.record));
+  const track: Track = partnerOnly
+    ? 'partner'
+    : asked === 'partner' || asked === 'stockist'
+      ? asked
+      : partner.record && !dealer.record
+        ? 'partner'
+        : 'stockist';
 
   const STATUS_CHIP = {
     pending: { label: 'Under review', tone: 'warning' },
@@ -244,7 +251,7 @@ const DealerProgramme: React.FC = () => {
   return (
     <DealerShell>
       <ProgrammeHero />
-      <TrackCards active={track} info={cardInfo} hrefFor={(t) => `/dealer?track=${t}`} />
+      {!partnerOnly && <TrackCards active={track} info={cardInfo} hrefFor={(t) => `/dealer?track=${t}`} />}
       {track === 'partner' ? (
         <PartnerTrack
           loading={!partner.ready}

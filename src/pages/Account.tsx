@@ -58,6 +58,7 @@ import {
   BadgeCheck,
   GraduationCap,
   Gift,
+  Trophy,
 } from 'lucide-react';
 import { usePlayWinOn } from '@/hooks/usePlayWinOn';
 import { SmartImage } from "@/components/ui/smart-image";
@@ -903,6 +904,7 @@ const AccountPage = () => {
     { id: 'orders', label: 'My orders', icon: Package, path: '/account' },
     ...(walletOn ? [{ id: 'wallet', label: walletLabel, icon: Wallet, path: '/wallet' }] : []),
     ...(playWinOn ? [{ id: 'play', label: 'Play & Win', icon: Gift, path: '/play' }] : []),
+    ...(playWinOn ? [{ id: 'prizes', label: 'My prizes', icon: Trophy, path: '/play#my-prizes' }] : []),
     ...(isPartner ? [{ id: 'partner', label: 'Partner area', icon: GraduationCap, path: '/account/partner' }] : []),
     ...(programmeEntry ? [{ id: 'dealer', label: 'Dealer & partner programme', icon: Store, path: '/dealer' }] : []),
     ...(isOn('videoCalls') ? [{ id: 'videocalls', label: 'My video calls', icon: Video, path: '/my-video-calls' }] : []),
@@ -918,6 +920,7 @@ const AccountPage = () => {
     { label: 'My orders', icon: Package, href: '/account/orders' },
     ...(walletOn ? [{ label: walletLabel, icon: Wallet, href: '/wallet' }] : []),
     ...(playWinOn ? [{ label: 'Play & Win', icon: Gift, href: '/play' }] : []),
+    ...(playWinOn ? [{ label: 'My prizes', icon: Trophy, href: '/play#my-prizes' }] : []),
     ...(isPartner ? [{ label: 'Partner area', icon: GraduationCap, href: '/account/partner', approved: partnerStatus === 'approved' }] : []),
     ...(programmeEntry ? [{ label: 'Dealer & partner programme', icon: Store, href: '/dealer', approved: approvedDealer }] : []),
     ...(isOn('videoCalls') ? [{ label: 'My video calls', icon: Video, href: '/my-video-calls' }] : []),

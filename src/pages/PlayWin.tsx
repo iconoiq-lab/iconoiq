@@ -25,6 +25,8 @@ import {
   type PlayResult,
 } from '@/lib/playWin';
 import { subscribeToUserOrders, type Order } from '@/services/orderService';
+import { getActiveProducts } from '@/services/productService';
+import { mediaPreviewUrl } from '@/lib/mediaUrl';
 import {
   freeGamesLeft,
   openChances,
@@ -78,10 +80,25 @@ async function copyCode(code: string) {
 function MyPrizes({ results }: { results: PlayResult[] }) {
   const [claiming, setClaiming] = useState<PlayResult | null>(null);
   const wins = results.filter((r) => r.won).sort((a, b) => b.playedAtMs - a.playedAtMs);
-  if (wins.length === 0) return null;
+  // Opened from Account > My prizes: bring the list into view.
+  const fromLink = typeof window !== 'undefined' && window.location.hash === '#my-prizes';
+  useEffect(() => {
+    if (!fromLink) return;
+    const t = window.setTimeout(() => document.getElementById('my-prizes')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+    return () => window.clearTimeout(t);
+  }, [fromLink]);
+  if (wins.length === 0) {
+    if (!fromLink) return null;
+    return (
+      <section aria-labelledby="my-prizes" className="mx-auto mt-14 w-full max-w-2xl scroll-mt-24">
+        <h2 id="my-prizes" className="font-heading text-2xl text-foreground">My prizes</h2>
+        <p className="mt-2 text-sm text-muted-foreground">No prizes yet. Play a game above: anything you win shows up here.</p>
+      </section>
+    );
+  }
   const now = Date.now();
   return (
-    <section aria-labelledby="my-prizes" className="mx-auto mt-14 w-full max-w-2xl">
+    <section aria-labelledby="my-prizes" className="mx-auto mt-14 w-full max-w-2xl scroll-mt-24">
       <h2 id="my-prizes" className="font-heading text-2xl text-foreground">My prizes</h2>
       <ul className="mt-4 divide-y divide-border overflow-hidden rounded-panel bg-card shadow-panel ring-1 ring-border">
         {wins.map((r) => {
@@ -208,14 +225,37 @@ const PlayWin = () => {
   }, [live, orders, played, freeLeft]);
   const games = useMemo(() => (live ? PLAY_GAMES.filter((g) => live.settings.games[g]) : []), [live]);
   const activeGame = game && games.includes(game) ? game : games[0];
+  // The slot reels show the store's own products (the client's ask); icons stand in until they load.
+  const [slotPictures, setSlotPictures] = useState<string[]>([]);
+  useEffect(() => {
+    if (activeGame !== 'slot' || slotPictures.length) return;
+    let live = true;
+    getActiveProducts()
+      .then((list) => {
+        const pics = list
+          .map((p) => p.media?.thumbnail || p.media?.images?.[0])
+          .filter((u): u is string => !!u)
+          .map((u) => mediaPreviewUrl(u) || u)
+          .slice(0, 5);
+        if (live) setSlotPictures(pics);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [activeGame, slotPictures.length]);
   const wanted = params.get('order');
-  const current = chances.find((o) => o.id === wanted) || chances[0] || null;
+  // The game being played stays on screen until its animation ends: the server saves the play
+  // before the reels stop, which would otherwise move the page to the next chance mid-game.
+  const [locked, setLocked] = useState<Chance | null>(null);
+  const current = locked || chances.find((o) => o.id === wanted) || chances[0] || null;
   const segments = useMemo(() => wheelSegments(live?.settings || DEFAULT_PLAY_SETTINGS), [live]);
   const showingResult = !!justPlayed;
   const otherChances = chances;
 
   const pick = (id: string) => {
     setJustPlayed(null);
+    setLocked(null);
     const next = new URLSearchParams(params);
     next.set('order', id);
     setParams(next, { replace: true });
@@ -249,8 +289,11 @@ const PlayWin = () => {
       };
       return r;
     }
-    const reply = current.kind === 'free' ? await requestPlay('free', activeGame, nonce.current) : await requestPlay(current.id, activeGame);
+    const playing = current;
+    setLocked(playing);
+    const reply = playing.kind === 'free' ? await requestPlay('free', activeGame, nonce.current) : await requestPlay(playing.id, activeGame);
     if (reply.ok === true) return reply.result;
+    setLocked(null);
     const { reason } = reply as Extract<typeof reply, { ok: false }>;
     if (reason === 'daily_limit') toast.error("You've played today's free games", { description: 'Come back tomorrow for more free games.' });
     else if (reason === 'no_chance' && current.kind === 'free') toast.error('Free games are not running right now');
@@ -263,6 +306,7 @@ const PlayWin = () => {
   const onFinished = (r: PlayResult) => {
     nonce.current = newNonce();
     setJustPlayed(r);
+    setLocked(null);
     if (DEMO) setResults((prev) => [...(prev || []), r]);
   };
 
@@ -374,7 +418,7 @@ const PlayWin = () => {
         )}
         <div key={`${current.id}-${activeGame}`}>
           {activeGame === 'wheel' && <SpinWheel segments={segments} onPlay={onPlay} onFinished={onFinished} />}
-          {activeGame === 'slot' && <SlotMachine onPlay={onPlay} onFinished={onFinished} />}
+          {activeGame === 'slot' && <SlotMachine onPlay={onPlay} onFinished={onFinished} pictures={slotPictures} />}
           {activeGame === 'scratch' && <ScratchGame tag={current.tag} onPlay={onPlay} onFinished={onFinished} />}
         </div>
         <p className="mt-5 text-center text-xs text-muted-foreground">

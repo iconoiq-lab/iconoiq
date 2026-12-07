@@ -21,6 +21,7 @@ import { silverPot, type EarningRow, type PerkId } from '@/lib/partner';
 import {
   claimSilver,
   confirmPayoutReceived,
+  requestPayout,
   refreshPartnerFigures,
   requestPerk,
   subscribeClaims,
@@ -124,6 +125,9 @@ const PartnerArea: React.FC = () => {
         onReceived={(id) => uid && run(id, () => confirmPayoutReceived(uid, id), 'Thanks, payout confirmed')}
         onRedeem={(perk: PerkId, opts) =>
           uid && run(`${perk}:${opts.index ?? opts.month ?? ''}`, () => requestPerk(uid, perk, opts), 'Request sent to our team')
+        }
+        onRequestPayout={(amount) =>
+          uid && run('payout', () => requestPayout(uid, amount), 'Payout request sent. We will pay you soon.')
         }
         onClaimSilver={() =>
           uid && run('silver', () => claimSilver(uid, silverPot(record.silverGrams, claims)), 'Silver coins claimed')

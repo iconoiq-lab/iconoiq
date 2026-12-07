@@ -47,6 +47,7 @@ export function formatDMY(ms: number): string {
 
 /** A claim in words: "Masterclasses: class 3", "Promotion team: November 2026", "Silver coins: 3 g". */
 export function claimTitle(c: ClaimLike): string {
+  if (c.perk === 'payout') return `Payout request: ${formatINR(Number(c.amount) || 0)}`;
   if (c.perk === 'silver') {
     const g = Math.max(0, (Number(c.to) || 0) - (Number(c.from) || 0));
     return `Silver coins: ${g} g`;
@@ -74,6 +75,8 @@ export interface PartnerAreaViewProps {
   onReceived: (payoutId: string) => void;
   onRedeem: (perk: PerkId, opts: { index?: number; month?: string }) => void;
   onClaimSilver: () => void;
+  /** Redeem: ask the shop to pay out the money ready to settle. */
+  onRequestPayout: (amount: number) => void;
 }
 
 export const PartnerAreaView = (p: PartnerAreaViewProps) => {
@@ -115,7 +118,7 @@ const Stat = ({ label, value, hint }: { label: string; value: string; hint?: str
   </div>
 );
 
-const AccountTab = ({ record, settings, earnings, payouts, nowMs, busy, onReceived }: PartnerAreaViewProps) => {
+const AccountTab = ({ record, settings, earnings, payouts, claims, nowMs, busy, onReceived, onRequestPayout }: PartnerAreaViewProps) => {
   const rate = partnerRate(record.tierOverride ?? record.tier, settings);
   const month = partnerMonthKey(nowMs);
   const byMonth = useMemo(() => earningsByMonth(earnings), [earnings]);
@@ -126,6 +129,13 @@ const AccountTab = ({ record, settings, earnings, payouts, nowMs, busy, onReceiv
     0,
   );
   const awaiting = payouts.filter((x) => !x.receivedAtMs);
+  // What the client asked the partner to see: how many purchases used the code, and the commission.
+  const counted = earnings.filter((r) => !r.family && r.state !== 'void');
+  const purchases = counted.length;
+  const commission = counted.reduce((t, r) => t + (Number(r.amount) || 0), 0);
+  const openRequest = claims
+    .filter((c) => c.perk === 'payout' && c.status === 'requested')
+    .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))[0];
   const [pick, setPick] = useState('all');
   const shown = pick === 'all' ? null : byMonth.find((m) => m.month === pick) ?? null;
   const allTotal = byMonth.reduce((t, m) => t + m.amount, 0);
@@ -153,14 +163,26 @@ const AccountTab = ({ record, settings, earnings, payouts, nowMs, busy, onReceiv
         <section aria-labelledby="pa-numbers" className="panel tx-sheet p-6">
           <h2 id="pa-numbers" className={cn(panelHeading, 'mb-4')}>Your numbers</h2>
           <dl className="grid grid-cols-2 gap-5">
-            <Stat label="Products sold" value={formatNumber(record.unitsSold)} />
-            <Stat label="My share this month" value={formatINR(thisMonth)} hint={monthLabel(month)} />
-            <div className="col-span-2 border-t border-foreground/[0.08] pt-4">
+            <Stat label="Purchases with my code" value={formatNumber(purchases)} />
+            <Stat label="Commission earned" value={formatINR(commission)} hint={`${formatINR(thisMonth)} in ${monthLabel(month)}`} />
+            <div className="col-span-2 flex flex-wrap items-end justify-between gap-4 border-t border-foreground/[0.08] pt-4">
               <Stat
-                label="Total to be settled"
+                label="Ready to redeem"
                 value={formatINR(toSettle)}
                 hint={waiting > 0 ? `${formatINR(waiting)} more unlocks once the return window ends.` : undefined}
               />
+              {openRequest ? (
+                <StatusBadge tone="info" icon={Wallet} label={`Payout requested ${formatDMY(openRequest.createdAtMs || 0)}`} />
+              ) : (
+                <Button
+                  disabled={!(toSettle > 0) || busy === 'payout' || record.status !== 'approved'}
+                  onClick={() => onRequestPayout(toSettle)}
+                  aria-label={`Redeem ${formatINR(toSettle)}`}
+                >
+                  {busy === 'payout' ? <Spinner /> : <Wallet aria-hidden="true" />}
+                  Redeem
+                </Button>
+              )}
             </div>
           </dl>
         </section>

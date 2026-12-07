@@ -155,6 +155,7 @@ const toClaim = (path: string, d: DocumentData): ClaimRow => {
     perk: d.perk,
     index: typeof d.index === 'number' ? d.index : undefined,
     month: typeof d.month === 'string' ? d.month : undefined,
+    amount: typeof d.amount === 'number' ? d.amount : undefined,
     from: typeof d.from === 'number' ? d.from : undefined,
     to: typeof d.to === 'number' ? d.to : undefined,
     status: d.status === 'fulfilled' ? 'fulfilled' : 'requested',
@@ -217,6 +218,22 @@ export function subscribeClaims(uid: string, onNext: (rows: ClaimRow[]) => void,
     (s) => onNext(s.docs.map((d) => toClaim(d.ref.path, d.data(est))).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))),
     onError,
   );
+}
+
+/**
+ * The partner taps Redeem: a payout request for the money ready to settle goes
+ * to the admin's Claims queue. The admin pays it, records the payout and marks
+ * the request fulfilled.
+ */
+export async function requestPayout(uid: string, amount: number) {
+  const rupees = Math.round(Number(amount) * 100) / 100;
+  if (!(rupees > 0)) throw new Error('There is nothing to redeem yet.');
+  await setDoc(doc(db, 'partners', uid, 'claims', `payout_${Date.now()}`), {
+    perk: 'payout',
+    amount: rupees,
+    status: 'requested',
+    createdAt: serverTimestamp(),
+  });
 }
 
 /** The partner confirms a payout arrived. Once only (firestore.rules). */

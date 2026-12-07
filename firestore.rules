@@ -859,13 +859,21 @@ service cloud.firestore {
               || (d.prev is int
                 && get(/databases/$(database)/documents/partners/$(uid)/claims/$('silver_' + string(d.prev))).data.to == d.from));
         }
+        // Redeem: a payout request for the commission ready to settle. The
+        // amount is what the partner saw; the admin checks it before paying.
+        function payoutClaim(d) {
+          return d.perk == 'payout'
+            && d.keys().hasOnly(['perk', 'amount', 'status', 'createdAt'])
+            && d.amount is number && d.amount > 0 && d.amount <= 10000000
+            && claimId.matches('^payout_[0-9]{13}$');
+        }
         allow read: if isOwner(uid) || isAdmin();
         allow create: if isOwner(uid)
           && partnerDoc().status == 'approved'
           && settings().get('enabled', false) == true
           && request.resource.data.status == 'requested'
           && request.resource.data.createdAt == request.time
-          && (silverClaim(request.resource.data)
+          && (silverClaim(request.resource.data) || payoutClaim(request.resource.data)
             || ((onceClaim(request.resource.data) || countClaim(request.resource.data) || monthlyClaim(request.resource.data))
               && unlocked(request.resource.data.perk)));
         allow update, delete: if isAdmin();

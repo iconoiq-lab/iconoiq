@@ -32,7 +32,7 @@ function landing(won: boolean): number[] {
   return out;
 }
 
-function Reel({ index, registerSpin }: { index: number; registerSpin: (i: number, s: Spin) => void }) {
+function Reel({ index, registerSpin, pictures }: { index: number; registerSpin: (i: number, s: Spin) => void; pictures: (string | undefined)[] }) {
   const strip = useRef<HTMLDivElement>(null);
   const order = STRIPS[index];
   const spin = useMemo(
@@ -58,9 +58,22 @@ function Reel({ index, registerSpin }: { index: number; registerSpin: (i: number
       <div ref={strip} className="will-change-transform">
         {cells.map((s, k) => {
           const S = SYMBOLS[s];
+          const pic = pictures[s];
           return (
             <div key={k} className="flex items-center justify-center" style={{ height: CELL }}>
-              <S.icon aria-hidden="true" className="size-10" style={{ color: S.tone }} strokeWidth={1.8} />
+              {pic ? (
+                <img
+                  src={pic}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  loading="eager"
+                  decoding="async"
+                  className="size-14 rounded-lg bg-white object-cover shadow-sm ring-1 ring-[#c58b2c]/40"
+                />
+              ) : (
+                <S.icon aria-hidden="true" className="size-10" style={{ color: S.tone }} strokeWidth={1.8} />
+              )}
             </div>
           );
         })}
@@ -75,12 +88,17 @@ export interface SlotMachineProps {
   onPlay: () => Promise<PlayResult | null>;
   onFinished: (r: PlayResult) => void;
   disabled?: boolean;
+  /** Up to five product photos used as reel symbols (the first is the winning one); icons fill any gap. */
+  pictures?: string[];
 }
 
-export function SlotMachine({ onPlay, onFinished, disabled }: SlotMachineProps) {
+export function SlotMachine({ onPlay, onFinished, disabled, pictures = [] }: SlotMachineProps) {
+  const pics = useMemo(() => SYMBOLS.map((_, i) => pictures[i]), [pictures]);
+  const hint = pics[0] ? 'Three of the same in a row wins' : 'Three temples in a row wins';
+  const winText = pics[0] ? 'Three in a row!' : 'Three temples!';
   const spins = useRef<Spin[]>([]);
   const [busy, setBusy] = useState(false);
-  const [shown, setShown] = useState<string>('Three temples in a row wins');
+  const [shown, setShown] = useState<string>(hint);
   const register = useMemo(() => (i: number, s: Spin) => void (spins.current[i] = s), []);
 
   const go = async () => {
@@ -97,9 +115,9 @@ export function SlotMachine({ onPlay, onFinished, disabled }: SlotMachineProps) 
       if (left > 0) return;
       setBusy(false);
       if (r) {
-        setShown(r.won ? 'Three temples!' : 'So close!');
+        setShown(r.won ? winText : 'So close!');
         onFinished(r);
-      } else setShown('Three temples in a row wins');
+      } else setShown(hint);
     };
     spins.current.forEach((s, i) => {
       const at = STRIPS[i].indexOf(land[i]);
@@ -125,7 +143,7 @@ export function SlotMachine({ onPlay, onFinished, disabled }: SlotMachineProps) 
         <p className="mb-3 text-center font-heading text-lg tracking-wide text-[#f3c76d]">Lucky Temple</p>
         <div role="img" aria-label="Slot machine with three reels" className="grid grid-cols-3 gap-2 rounded-2xl bg-[#2b150b] p-2.5 ring-1 ring-[#e3ad4f]/40">
           {[0, 1, 2].map((i) => (
-            <Reel key={i} index={i} registerSpin={register} />
+            <Reel key={i} index={i} registerSpin={register} pictures={pics} />
           ))}
         </div>
         <p role="status" className="mt-3 text-center text-xs font-semibold uppercase tracking-[0.16em] text-[#f7e8c9]/85">
