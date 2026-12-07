@@ -26,7 +26,7 @@ export function ScratchCardFrame({
           {topRight}
         </p>
       </div>
-      <div role="img" aria-label={ariaLabel} className="relative aspect-[16/10] overflow-hidden rounded-card">
+      <div role="group" aria-label={ariaLabel} className="relative aspect-[16/10] overflow-hidden rounded-card">
         {children}
       </div>
       <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-charcoal-foreground/70">{footer}</div>

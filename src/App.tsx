@@ -12,6 +12,7 @@ import { CartProvider } from "@/contexts/CartContext";
 import { SilverRateProvider } from "@/contexts/SilverRateContext";
 import ShoppingCart from "@/components/ShoppingCart";
 import ViewCartPill from "@/components/ViewCartPill";
+const RedeemReminder = lazy(() => import("@/components/rewards/RedeemReminder"));
 
 // Route Guards
 import ProtectedRoute from "@/guards/ProtectedRoute";
@@ -452,6 +453,9 @@ const App = () => {
             </RouteFade>
             </Suspense>
             <ViewCartPill />
+            <Suspense fallback={null}>
+              <RedeemReminder />
+            </Suspense>
           </BrowserRouter>
             </TooltipProvider>
           </SilverRateProvider>

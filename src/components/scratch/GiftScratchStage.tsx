@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ArrowRight, Copy, Eye } from 'lucide-react';
+import { ArrowRight, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScratchFoil } from '@/components/scratch/ScratchFoil';
 import { PrizeFaceShell, ScratchCardFrame } from '@/components/scratch/ScratchCardFrame';
 import { formatDate } from '@/lib/format';
 import { giftPrizeSummary, type GiftScratchCard } from '@/lib/giftScratch';
+import { rememberGiftPrize } from '@/lib/redeemReminder';
 
 /** The prize under the foil: a coupon's headline and code, or the custom line. */
 function GiftFace({ card, revealed }: { card: GiftScratchCard; revealed: boolean }) {
@@ -48,12 +49,17 @@ export interface GiftScratchStageProps {
 
 /**
  * A gift card shared on WhatsApp: the prize is already chosen, so scratching
- * (or Reveal prize) only uncovers it. A card scratched before opens revealed.
+ * only uncovers it. A card scratched before opens revealed. Once uncovered, this
+ * device remembers the prize so the shopping pages can remind the customer.
  */
 export function GiftScratchStage({ card, onScratched }: GiftScratchStageProps) {
   const wasScratched = card.scratchedAtMs > 0;
   const [revealedAt, setRevealedAt] = useState(wasScratched ? card.scratchedAtMs : 0);
   const revealed = revealedAt > 0;
+
+  useEffect(() => {
+    if (revealed && card.status === 'active') rememberGiftPrize(card);
+  }, [revealed, card]);
 
   const reveal = () => {
     if (revealed) return;
@@ -112,11 +118,8 @@ export function GiftScratchStage({ card, onScratched }: GiftScratchStageProps) {
 
       {!revealed && (
         <>
-          <Button variant="outline" className="mt-4 w-full" onClick={reveal}>
-            <Eye aria-hidden="true" /> Reveal prize
-          </Button>
-          <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
-            Scratch the foil with your finger, or press Reveal prize.
+          <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
+            Scratch the foil with your finger to see your prize.
           </p>
         </>
       )}

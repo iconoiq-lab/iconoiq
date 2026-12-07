@@ -95,7 +95,7 @@ interface ScratchFoilProps {
   onFirstStroke: () => void;
   /** Called once, when over half the foil is scratched off. */
   onCleared: () => void;
-  /** The small line under SCRATCH TO REVEAL (default: the Reveal prize button). */
+  /** The small line under SCRATCH TO REVEAL. */
   hint?: string;
   /** A round foil over a coin. */
   round?: boolean;
@@ -103,15 +103,16 @@ interface ScratchFoilProps {
 
 /**
  * The scratchable silver foil: a canvas over the prize face, erased with a
- * round brush. Purely visual (`aria-hidden`); the Reveal prize button is the
- * keyboard and screen-reader path.
+ * round brush. Only scratching reveals the prize (client ask 2026-12-07: a
+ * Reveal button spoils the surprise), so there is no visible button. Keyboard
+ * and screen-reader users focus the foil itself and press Enter or Space.
  */
 export function ScratchFoil({
   resetKey,
   fading,
   onFirstStroke,
   onCleared,
-  hint = 'or press Reveal prize below',
+  hint = 'with your finger or mouse',
   round = false,
 }: ScratchFoilProps) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -226,8 +227,22 @@ export function ScratchFoil({
   return (
     <canvas
       ref={ref}
-      aria-hidden="true"
+      role="button"
+      tabIndex={fading ? -1 : 0}
+      aria-label="Scratch card. Press Enter to scratch it open."
+      aria-hidden={fading || undefined}
+      onKeyDown={(e) => {
+        if (fading || cleared.current || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        if (!touched.current) {
+          touched.current = true;
+          callbacks.current.onFirstStroke();
+        }
+        cleared.current = true;
+        callbacks.current.onCleared();
+      }}
       className={cn(
+        'outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-highlight',
         'absolute inset-0 size-full cursor-grab touch-none select-none transition-opacity duration-drawer ease-out active:cursor-grabbing',
         round && 'rounded-full',
         fading && 'pointer-events-none opacity-0',

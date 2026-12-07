@@ -318,11 +318,11 @@ try {
     await open.waitFor({ timeout: 20000 });
     await shot(page, `order-${w}-${theme}-coin-note`);
     await open.click();
-    await page.getByRole('button', { name: 'Reveal coin' }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: /Scratch card/ }).waitFor({ timeout: 10000 });
     await page.waitForTimeout(700);
     await shot(page, `dialog-${w}-${theme}-before`, false);
     if (how === 'scratch') await scratchFoil(page);
-    else await page.getByRole('button', { name: 'Reveal coin' }).click();
+    else await page.getByRole('button', { name: /Scratch card/ }).press('Enter');
     const lead = order === A4 ? 'A Gold Lakshmi coin!' : 'A Silver Lakshmi coin.';
     await page.getByText(lead).waitFor({ timeout: 15000 });
     await page.waitForTimeout(1200);
@@ -344,7 +344,7 @@ try {
     await page.goto(`${BASE}/account/orders/${A2.rzp}`, { waitUntil: 'load' });
     await settle(page);
     await page.getByRole('button', { name: 'Scratch to see your coin' }).click();
-    await page.getByRole('button', { name: 'Reveal coin' }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: /Scratch card/ }).waitFor({ timeout: 10000 });
     await page.waitForTimeout(700);
     await shot(page, `dialog-${w}-${theme}-before`, false);
     await page.keyboard.press('Escape');
@@ -371,7 +371,7 @@ try {
     await page.getByRole('button', { name: 'Save Lakshmi coin' }).waitFor({ timeout: 20000 });
     await shot(page, `admin-settings-${w}-${theme}`);
     await page.getByRole('button', { name: 'Preview gold' }).click();
-    await page.getByRole('button', { name: 'Reveal coin' }).click();
+    await page.getByRole('button', { name: /Scratch card/ }).press('Enter');
     await page.getByText('A Gold Lakshmi coin!').waitFor({ timeout: 10000 });
     await page.waitForTimeout(900);
     await shot(page, `admin-preview-gold-${w}-${theme}`, false);

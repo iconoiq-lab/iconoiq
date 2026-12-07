@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { ScratchFoil } from '@/components/scratch/ScratchFoil';
 import { coinName, ordersToGold, type OrderCoinGift } from '@/lib/coinGift';
 import { formatINR } from '@/lib/format';
@@ -64,7 +62,7 @@ export function CoinGiftCard({ coin, goldEvery, minOrder, onReveal, startReveale
   return (
     <div>
       <div
-        role="img"
+        role="group"
         aria-label={revealed ? `${coinName(coin.type)} card from ${BRAND.name}` : 'Lakshmi coin card, the coin is under the scratch foil'}
         className="relative mx-auto aspect-[602/865] w-full max-w-[300px] select-none overflow-hidden rounded-card shadow-panel"
       >
@@ -117,11 +115,8 @@ export function CoinGiftCard({ coin, goldEvery, minOrder, onReveal, startReveale
 
       {!revealed && (
         <>
-          <Button variant="outline" className="mt-4 w-full" onClick={reveal}>
-            <Eye aria-hidden="true" /> Reveal coin
-          </Button>
-          <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
-            Scratch the coin with your finger or mouse, or press Reveal coin.
+          <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
+            Scratch the coin with your finger or mouse to see it.
           </p>
         </>
       )}

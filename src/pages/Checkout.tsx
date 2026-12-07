@@ -52,6 +52,7 @@ import { isOn } from '@/config/features';
 import { CoinGiftPrompt } from '@/components/coin/CoinGiftDialog';
 import { PlayWinBar } from '@/components/play/PlayWinBar';
 import { OrderPointsPrompt } from '@/components/rewards/OrderPointsPrompt';
+import { forgetGiftPrizeCode } from '@/lib/redeemReminder';
 import { useUpiPayDialog } from '@/components/checkout/UpiPayDialog';
 import { usePaymentSettings } from '@/hooks/usePaymentSettings';
 
@@ -1339,6 +1340,7 @@ const MobileCheckout = () => {
       setShowOrderAnimation(true);
       setTimeout(() => setShowOrderAnimation(false), 2800);
 
+      forgetGiftPrizeCode(pricing.appliedCoupon?.code);
       // Clear the cart AFTER the success flag is set
       clearCart();
     } catch (error) {
@@ -2716,6 +2718,7 @@ const Checkout = () => {
       setLastOrderedProductId(items[0]?.id || null);
       setOrderedItems(dealerApplies ? items.map((it, i) => ({ ...it, price: dealerCart.quote.units[i] })) : [...items]);
 
+      forgetGiftPrizeCode(pricing.appliedCoupon?.code);
       // Clear cart
       clearCart();
 

@@ -1,10 +1,11 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useRef, useEffect, useState, useMemo } from "react";
-import { MoreHorizontal, ChevronRight } from "lucide-react";
+import { MoreHorizontal, ChevronRight, Gift } from "lucide-react";
 import { BookChartIcon, BrushDotsIcon, ClassCapIcon, KitBoxIcon, PuzzlePieceIcon, StencilIcon } from "@/components/icons/IconoIcons";
 import { subscribeToCategories, Category, DEFAULT_CATEGORIES } from "@/services/categoryService";
 import { useScrollChrome } from "@/components/MobileHeader";
+import { usePlayWinOn } from "@/hooks/usePlayWinOn";
 import { EASE_OUT } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +35,9 @@ const ICON_MAP: Record<string, any> = {
   more: MoreHorizontal,
 };
 
+/** Development only (`?demo`): show the Play & Win entry without the live setting, for screenshots. */
+const DEMO = import.meta.env.DEV && typeof window !== "undefined" && new URLSearchParams(window.location.search).has("demo");
+
 const CategoryIconNav = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -41,18 +45,26 @@ const CategoryIconNav = () => {
   const desktopScrollRef = useRef<HTMLDivElement>(null);
   const [firebaseCategories, setFirebaseCategories] = useState<Category[]>([]);
 
-  /** Nav entries built from Firestore, in the store's order (Admin > Categories; hidden ones are left out). */
-  const categories = useMemo(
-    () =>
-      firebaseCategories.map((cat) => ({
-        name: cat.name,
-        slug: cat.slug,
-        icon: ICON_MAP[cat.slug] || ICON_MAP[cat.name.toLowerCase()] || MoreHorizontal,
-        href: `/category/${cat.slug}`,
-        subcategories: cat.subcategories || [],
-      })),
-    [firebaseCategories],
-  );
+  const playOn = usePlayWinOn() || DEMO;
+
+  /**
+   * Nav entries built from Firestore, in the store's order (Admin > Categories; hidden ones are left out).
+   * Client ask 2026-12-07: while Play & Win is switched on, it sits right after the categories.
+   */
+  const categories = useMemo(() => {
+    const list = firebaseCategories.map((cat) => ({
+      name: cat.name,
+      slug: cat.slug,
+      icon: ICON_MAP[cat.slug] || ICON_MAP[cat.name.toLowerCase()] || MoreHorizontal,
+      href: `/category/${cat.slug}`,
+      subcategories: cat.subcategories || [],
+      play: false,
+    }));
+    if (playOn && list.length > 0) {
+      list.push({ name: "Play & Win", slug: "play", icon: Gift, href: "/play", subcategories: [], play: true });
+    }
+    return list;
+  }, [firebaseCategories, playOn]);
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const { hidden: isMobileNavHidden, scrolled: isScrolled } = useScrollChrome();
@@ -158,14 +170,16 @@ const CategoryIconNav = () => {
                   "group flex h-[42px] min-w-fit flex-shrink-0 items-center gap-2 rounded-control border pl-[6px] pr-3 transition-[transform,background-color,border-color,color] duration-press ease-out active:scale-[0.97]",
                   isActive
                     ? "border-primary/45 bg-primary/10 text-foreground"
-                    : "border-foreground/10 bg-card/60 text-foreground/80 hover:border-foreground/20",
+                    : category.play
+                      ? "border-highlight/50 bg-highlight/10 text-foreground"
+                      : "border-foreground/10 bg-card/60 text-foreground/80 hover:border-foreground/20",
                 )}
               >
                 <span
                   aria-hidden="true"
                   className={cn(
                     "grid size-7 place-items-center rounded-chip transition-colors duration-hover",
-                    isActive ? "bg-primary text-primary-foreground" : "bg-muted text-foreground/80",
+                    isActive || category.play ? "bg-primary text-primary-foreground" : "bg-muted text-foreground/80",
                   )}
                 >
                   <Icon className="size-4" />
@@ -254,7 +268,9 @@ const CategoryIconNav = () => {
                       "focus-inset group relative flex items-center gap-1.5 whitespace-nowrap border-b-2 px-2 py-3.5 text-[11px] font-semibold uppercase leading-4 tracking-[0.08em] transition-[color,border-color] duration-hover ease-out xl:gap-2 xl:px-4 xl:tracking-[0.16em]",
                       isActive
                         ? "border-primary text-primary"
-                        : "border-transparent text-foreground/70 hover:border-primary/40 hover:text-foreground",
+                        : category.play
+                          ? "border-transparent text-primary hover:border-primary/40"
+                          : "border-transparent text-foreground/70 hover:border-primary/40 hover:text-foreground",
                       isOpen && !isActive && "border-primary/40 text-foreground",
                     )}
                   >
@@ -262,7 +278,7 @@ const CategoryIconNav = () => {
                       aria-hidden="true"
                       className={cn(
                         "size-4 transition-colors duration-hover",
-                        isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground",
+                        isActive || category.play ? "text-primary" : "text-muted-foreground group-hover:text-foreground",
                       )}
                     />
                     <span>{category.name}</span>

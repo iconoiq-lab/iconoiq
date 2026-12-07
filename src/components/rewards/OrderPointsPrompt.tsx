@@ -84,9 +84,9 @@ function PointsCard({ points, value, onRevealed }: { points: number; value: numb
             </span>
           </p>
         ) : (
-          <Button variant="outline" className="w-full" onClick={reveal}>
-            Reveal my points
-          </Button>
+          <p className="text-center text-xs leading-relaxed text-muted-foreground">
+            Scratch the foil with your finger to see your points.
+          </p>
         )}
       </div>
     </div>

@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import { Gift, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { ScratchFoil } from '@/components/scratch/ScratchFoil';
 import { PrizeFaceShell, ScratchCardFrame } from '@/components/scratch/ScratchCardFrame';
 import type { PlayResult } from '@/lib/playWin';
@@ -96,12 +95,6 @@ export function ScratchGame({ tag, onPlay, onFinished, disabled }: ScratchGamePr
           />
         )}
       </ScratchCardFrame>
-      <div className="mt-6 flex justify-center">
-        <Button size="lg" variant="outline" className="w-full max-w-xs rounded-full" onClick={() => void reveal()} disabled={disabled || shown || asking}>
-          {asking && <Loader2 className="animate-spin" aria-hidden="true" />}
-          Reveal prize
-        </Button>
-      </div>
     </div>
   );
 }

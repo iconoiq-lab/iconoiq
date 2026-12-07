@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Eye, RefreshCw } from 'lucide-react';
+import { ChevronRight, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -236,14 +236,13 @@ export function ScratchCardStage({
               Couldn't reveal this card. Check your connection and try again.
             </Notice>
           )}
-          {!failed && (
-            <Button variant="outline" className="mt-4 w-full" onClick={reveal} disabled={waiting} aria-busy={waiting}>
-              {waiting ? <Spinner /> : <Eye aria-hidden="true" />}
-              {waiting ? 'Revealing' : 'Reveal prize'}
-            </Button>
+          {!failed && waiting && (
+            <p className="mt-4 flex items-center justify-center gap-2 text-sm text-muted-foreground" aria-busy="true">
+              <Spinner /> Revealing
+            </p>
           )}
           <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
-            Scratch the foil, or press Reveal prize.
+            Scratch the foil with your finger to see your prize.
           </p>
         </>
       )}

@@ -253,12 +253,12 @@ try {
     await tile.first().waitFor({ timeout: 20000 });
     await shot(page, 'A1-wallet-new-card-390-light');
     await tile.first().click();
-    const reveal = page.getByRole('button', { name: 'Reveal prize' });
+    const reveal = page.getByRole('button', { name: /Scratch card/ });
     await reveal.waitFor({ timeout: 10000 });
     await page.waitForTimeout(600);
     await shot(page, 'A2-dialog-before-390-light', false);
-    await reveal.click();
-    await page.getByRole('img', { name: /You won|No prize this time/ }).waitFor({ timeout: 20000 });
+    await reveal.press('Enter');
+    await page.getByRole('group', { name: /You won|No prize this time/ }).waitFor({ timeout: 20000 });
     await page.waitForTimeout(1500);
     await shot(page, 'A3-dialog-won-390-light', false);
     await ctx.close();
