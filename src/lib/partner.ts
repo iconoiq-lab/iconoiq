@@ -487,6 +487,14 @@ export const receivedTotal = (payouts: PayoutLike[]) =>
 export const settledAmount = (rows: EarningRow[], payouts: PayoutLike[], nowMs: number) =>
   Math.max(0, partnerMoney(unlockedEarnings(rows, nowMs) - receivedTotal(payouts)));
 
+/**
+ * What the partner can still ask for with Redeem: the settled amount minus
+ * payouts already sent but not yet confirmed received (so money on its way
+ * is never asked for twice). The admin checks a payout request against this.
+ */
+export const redeemableAmount = (rows: EarningRow[], payouts: PayoutLike[], nowMs: number) =>
+  Math.max(0, partnerMoney(settledAmount(rows, payouts, nowMs) - payouts.reduce((t, p) => (p.receivedAtMs ? t : t + (Number(p.amount) || 0)), 0)));
+
 /** Earnings per month (not void), newest month first. */
 export function earningsByMonth(rows: EarningRow[]): { month: string; amount: number; units: number }[] {
   const by = new Map<string, { amount: number; units: number }>();

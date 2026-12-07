@@ -311,6 +311,25 @@ export function subscribeAllClaims(onNext: (rows: ClaimRow[]) => void, onError: 
 export const fulfilClaim = (path: string, adminUid: string) =>
   updateDoc(doc(db, path), { status: 'fulfilled', fulfilledAt: serverTimestamp(), fulfilledBy: adminUid });
 
+/**
+ * Mark a Redeem request paid: records the payout (the partner then confirms it
+ * with Received) and closes the request, in one write.
+ */
+export async function payPayoutClaim(c: Pick<ClaimRow, 'path' | 'partnerUid' | 'amount'>, adminUid: string) {
+  const amount = Math.round((Number(c.amount) || 0) * 100) / 100;
+  if (!(amount > 0)) throw new Error('This request has no amount.');
+  const batch = writeBatch(db);
+  batch.set(doc(collection(db, 'partners', c.partnerUid, 'payouts')), {
+    amount,
+    paidOn: Timestamp.now(),
+    note: 'Redeem request',
+    createdAt: serverTimestamp(),
+    createdBy: adminUid,
+  });
+  batch.update(doc(db, c.path), { status: 'fulfilled', fulfilledAt: serverTimestamp(), fulfilledBy: adminUid });
+  await batch.commit();
+}
+
 /** Admin only: the earnings (with the private self-referral reasons) and the payouts. */
 export async function loadPartnerMoney(uid: string): Promise<{ earnings: EarningRow[]; payouts: PayoutRow[] }> {
   const [e, p, priv] = await Promise.all([

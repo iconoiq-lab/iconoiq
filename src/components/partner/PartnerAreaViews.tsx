@@ -22,7 +22,7 @@ import {
   partnerMonthKey,
   partnerRate,
   perkStates,
-  settledAmount,
+  redeemableAmount,
   silverPot,
   type ClaimLike,
   type EarningRow,
@@ -123,7 +123,7 @@ const AccountTab = ({ record, settings, earnings, payouts, claims, nowMs, busy, 
   const month = partnerMonthKey(nowMs);
   const byMonth = useMemo(() => earningsByMonth(earnings), [earnings]);
   const thisMonth = byMonth.find((m) => m.month === month)?.amount ?? 0;
-  const toSettle = settledAmount(earnings, payouts, nowMs);
+  const toSettle = redeemableAmount(earnings, payouts, nowMs);
   const waiting = earnings.reduce(
     (t, r) => (!r.family && r.state !== 'void' && (r.state === 'held' || r.review === 'pending' || r.unlockAtMs > nowMs) ? t + (Number(r.amount) || 0) : t),
     0,

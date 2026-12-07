@@ -48,6 +48,7 @@ import {
   REVIEW_REASON_TEXT,
   earningsToCheck,
   receivedTotal,
+  redeemableAmount,
   settledAmount,
   unlockedEarnings,
   type EarningRow,
@@ -61,6 +62,7 @@ import {
   fulfilClaim,
   loadPartnerMoney,
   loadPartnerSettings,
+  payPayoutClaim,
   recordPayout,
   refreshPartnerFigures,
   reviewPartner,
@@ -530,6 +532,9 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
   const [busy, setBusy] = useState<string | null>(null);
   const [settings, setSettings] = useState<PartnerSettings | null>(null);
   const [confirm, setConfirm] = useState<{ claim: ClaimRow; needs: number; has: number } | null>(null);
+  // Redeem requests are checked against what the partner is really owed (the
+  // amount comes from the partner's own screen, so it is never trusted as is).
+  const [owed, setOwed] = useState<Record<string, number>>({});
   const byUid = useMemo(() => new Map(records.map((r) => [r.uid, r])), [records]);
   const rows = claims.filter((c) => (showDone ? c.status === 'fulfilled' : c.status === 'requested'));
   // Partners with a claim waiting, so their unlocked sales are re-derived
@@ -542,11 +547,26 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
   useEffect(() => {
     loadPartnerSettings().then(setSettings).catch(() => setSettings(normalisePartnerSettings(null)));
   }, []);
+  const loadOwed = async (uid: string) => {
+    const m = await loadPartnerMoney(uid);
+    const value = redeemableAmount(m.earnings, m.payouts, Date.now());
+    setOwed((o) => ({ ...o, [uid]: value }));
+    return value;
+  };
+  const payoutUids = useMemo(
+    () => [...new Set(claims.filter((c) => c.status === 'requested' && c.perk === 'payout').map((c) => c.partnerUid))].sort().join(','),
+    [claims],
+  );
   useEffect(() => {
     if (waitingUids) waitingUids.split(',').forEach((uid) => void refreshPartnerFigures(uid));
   }, [waitingUids]);
+  useEffect(() => {
+    if (payoutUids) payoutUids.split(',').forEach((uid) => void loadOwed(uid).catch(() => {}));
+  }, [payoutUids]);
 
+  const payoutCheck = (amount: number, has: number) => ({ ok: amount <= has + 0.005, needs: amount, has });
   const check = (c: ClaimRow) => {
+    if (c.perk === 'payout') return c.partnerUid in owed ? payoutCheck(Number(c.amount) || 0, owed[c.partnerUid]) : null;
     const r = byUid.get(c.partnerUid);
     if (!settings || !r) return null;
     return { ...claimQualifies(c, r.unlockedSales ?? 0, settings), has: r.unlockedSales ?? 0 };
@@ -555,8 +575,19 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
   const fulfil = async (c: ClaimRow, confirmed = false) => {
     // Fresh figures first: never fulfil on a stale "qualifies". The spinner shows meanwhile.
     setBusy(c.path);
-    await refreshPartnerFigures(c.partnerUid).catch(() => false);
-    const q = check(c);
+    let q: { ok: boolean; needs: number; has: number } | null;
+    if (c.perk === 'payout') {
+      const has = await loadOwed(c.partnerUid).catch(() => null);
+      q = has === null ? null : payoutCheck(Number(c.amount) || 0, has);
+      if (q === null && !confirmed) {
+        setBusy(null);
+        toast.error('Could not load what this partner is owed. Try again.');
+        return;
+      }
+    } else {
+      await refreshPartnerFigures(c.partnerUid).catch(() => false);
+      q = check(c);
+    }
     if (q && !q.ok && !confirmed) {
       setBusy(null);
       setConfirm({ claim: c, needs: q.needs, has: q.has });
@@ -564,8 +595,14 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
     }
     setConfirm(null);
     try {
-      await fulfilClaim(c.path, adminUid);
-      toast.success('Marked fulfilled');
+      if (c.perk === 'payout') {
+        await payPayoutClaim(c, adminUid);
+        setOwed((o) => ({ ...o, [c.partnerUid]: Math.max(0, (o[c.partnerUid] ?? 0) - (Number(c.amount) || 0)) }));
+        toast.success('Payout recorded. The partner confirms it with Received.');
+      } else {
+        await fulfilClaim(c.path, adminUid);
+        toast.success('Marked fulfilled');
+      }
     } catch (e) {
       toast.error(describeError(e));
     } finally {
@@ -597,7 +634,15 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
                 {q && (
                   <StatusBadge
                     tone={q.ok ? 'success' : 'danger'}
-                    label={q.ok ? 'Still qualifies' : `No longer qualifies: ${formatINR(q.has)} of ${formatINR(q.needs)} unlocked`}
+                    label={
+                      c.perk === 'payout'
+                        ? q.ok
+                          ? `Owed now: ${formatINR(q.has)}`
+                          : `More than owed: only ${formatINR(q.has)} is due`
+                        : q.ok
+                          ? 'Still qualifies'
+                          : `No longer qualifies: ${formatINR(q.has)} of ${formatINR(q.needs)} unlocked`
+                    }
                   />
                 )}
                 <span className="text-xs tabular-nums text-muted-foreground">
@@ -616,17 +661,22 @@ function ClaimsQueue({ claims, records, adminUid }: { claims: ClaimRow[]; record
       <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>This partner no longer qualifies</AlertDialogTitle>
+            <AlertDialogTitle>{confirm?.claim.perk === 'payout' ? 'This is more than the partner is owed' : 'This partner no longer qualifies'}</AlertDialogTitle>
             <AlertDialogDescription>
               {confirm &&
-                `${claimTitle(confirm.claim)} needs ${formatINR(confirm.needs)} of sales past the return window. ` +
-                  `The partner now has ${formatINR(confirm.has)} (an order was returned, or is still inside its return window). ` +
-                  'Fulfil it anyway?'}
+                (confirm.claim.perk === 'payout'
+                  ? `The request is ${formatINR(confirm.needs)}, but only ${formatINR(confirm.has)} of commission is due now ` +
+                    '(past the return window, minus payouts already sent). Pay only what is due: record that amount under Partners > the partner > Record a payout.'
+                  : `${claimTitle(confirm.claim)} needs ${formatINR(confirm.needs)} of sales past the return window. ` +
+                    `The partner now has ${formatINR(confirm.has)} (an order was returned, or is still inside its return window). ` +
+                    'Fulfil it anyway?')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Don't fulfil</AlertDialogCancel>
-            <AlertDialogAction onClick={() => confirm && void fulfil(confirm.claim, true)}>Fulfil anyway</AlertDialogAction>
+            <AlertDialogCancel>{confirm?.claim.perk === 'payout' ? 'Close' : "Don't fulfil"}</AlertDialogCancel>
+            {confirm?.claim.perk !== 'payout' && (
+              <AlertDialogAction onClick={() => confirm && void fulfil(confirm.claim, true)}>Fulfil anyway</AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

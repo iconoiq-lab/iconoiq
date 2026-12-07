@@ -22,6 +22,7 @@ import {
   partnerView,
   perkStates,
   receivedTotal,
+  redeemableAmount,
   settledAmount,
   silverGrams,
   silverPot,
@@ -182,6 +183,17 @@ test('settled = unlocked earnings − payouts confirmed received', () => {
   assert.equal(receivedTotal(payouts), 100, 'a payout not yet confirmed does not count');
   assert.equal(settledAmount(rows, payouts, NOW), 65.5);
   assert.equal(settledAmount(rows, [{ id: 'p', amount: 999, receivedAtMs: 1 }], NOW), 0, 'never below zero');
+});
+
+test('redeemable = settled − payouts sent but not yet received (Redeem never asks twice)', () => {
+  const rows: EarningRow[] = [
+    { id: 'a', amount: 150, sales: 1000, units: 2, state: 'active', rate: 15, month: '2026-10', unlockAtMs: NOW - 1 },
+  ];
+  assert.equal(redeemableAmount(rows, [], NOW), 150);
+  assert.equal(redeemableAmount(rows, [{ id: 'p', amount: 150 }], NOW), 0, 'sent, waiting for Received');
+  assert.equal(redeemableAmount(rows, [{ id: 'p', amount: 100 }], NOW), 50);
+  assert.equal(redeemableAmount(rows, [{ id: 'p', amount: 150, receivedAtMs: NOW }], NOW), 0, 'received');
+  assert.equal(redeemableAmount(rows, [{ id: 'p', amount: 999 }], NOW), 0, 'never below zero');
 });
 
 test('settings: perk thresholds and counts are editable, unknown keys dropped', () => {
