@@ -336,13 +336,72 @@ export interface PartnerSettings extends PartnerMoneySettings {
   perks: Record<PerkId, PerkRule>;
   /** Rupees of lifetime sales per 1 g silver coin. */
   silverStep: number;
+  /**
+   * Days of the month a partner can press Redeem (client ask 2026-12-08:
+   * the 15th and the 30th). A day past the month's end means its last day.
+   */
+  redeemDays: number[];
 }
+
+export const DEFAULT_REDEEM_DAYS = [15, 30];
 
 export const DEFAULT_PARTNER_SETTINGS: PartnerSettings = {
   ...DEFAULT_PARTNER_MONEY,
   perks: DEFAULT_PERK_RULES,
   silverStep: DEFAULT_SILVER_STEP,
+  redeemDays: DEFAULT_REDEEM_DAYS,
 };
+
+/** 1-31, whole, unique, sorted; at most 6. Empty or missing = the default. */
+export function cleanRedeemDays(raw: unknown): number[] {
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[^0-9]+/) : [];
+  const days = [...new Set(list.map((v) => Math.floor(Number(v))).filter((n) => n >= 1 && n <= 31))].sort((a, b) => a - b).slice(0, 6);
+  return days.length ? days : [...DEFAULT_REDEEM_DAYS];
+}
+
+const istParts = (ms: number) => {
+  const d = new Date(ms + 5.5 * 3600 * 1000);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth(), day: d.getUTCDate() };
+};
+const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+
+/** Is today (India time) a redeem day? 30 in February means the 28th/29th. */
+export function isRedeemDay(days: number[], nowMs: number): boolean {
+  const { y, m, day } = istParts(nowMs);
+  const last = daysIn(y, m);
+  return cleanRedeemDays(days).some((d) => Math.min(d, last) === day);
+}
+
+/** The next redeem day from today (today included), as "15 Dec". */
+export function nextRedeemDay(days: number[], nowMs: number): string {
+  let { y, m, day } = istParts(nowMs);
+  for (let i = 0; i < 3; i++) {
+    const last = daysIn(y, m);
+    const hit = cleanRedeemDays(days).map((d) => Math.min(d, last)).find((d) => d >= day);
+    if (hit) return `${hit} ${new Date(Date.UTC(y, m, 1)).toLocaleString('en-IN', { month: 'short', timeZone: 'UTC' })}`;
+    day = 1;
+    m += 1;
+    if (m > 11) { m = 0; y += 1; }
+  }
+  return '';
+}
+
+/** "15th and 30th" */
+export function redeemDaysText(days: number[]): string {
+  const ord = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`;
+  const d = cleanRedeemDays(days).map(ord);
+  return d.length > 1 ? `${d.slice(0, -1).join(', ')} and ${d[d.length - 1]}` : d[0];
+}
+
+/** A partner's own percentages (admin-set per coupon); 0-90, else undefined. */
+export function ownPercent(v: unknown): number | undefined {
+  const n = Number(v);
+  return v !== null && v !== '' && Number.isFinite(n) && n > 0 && n <= 90 ? Math.round(n * 100) / 100 : undefined;
+}
+
+/** Partner login: the coupon code is the user ID; Firebase needs an email, so it is made from the code. */
+export const PARTNER_LOGIN_DOMAIN = 'partner.iconoiq.com';
+export const partnerLoginEmail = (code: string) => `${code.trim().toLowerCase()}@${PARTNER_LOGIN_DOMAIN}`;
 
 export function normalisePartnerSettings(raw: Partial<PartnerSettings> | null | undefined): PartnerSettings {
   const perks = {} as Record<PerkId, PerkRule>;
@@ -359,6 +418,7 @@ export function normalisePartnerSettings(raw: Partial<PartnerSettings> | null | 
     ...normalisePartnerMoney(raw),
     perks,
     silverStep: Math.round(partnerNum(raw?.silverStep, DEFAULT_SILVER_STEP, 100, 10_000_000)),
+    redeemDays: cleanRedeemDays(raw?.redeemDays),
   };
 }
 
@@ -464,6 +524,8 @@ export interface EarningRow extends PartnerEarningLike {
   orderNumber?: string;
   /** Admin only (from partnerPrivate): why the order waits for a check. */
   reviewReason?: 'name' | 'address';
+  /** The customer's name on the order (server-written from 2026-12-08). */
+  customerName?: string;
 }
 
 /** What the admin sees for an order held for a self-referral check. */

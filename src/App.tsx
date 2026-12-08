@@ -52,6 +52,7 @@ const SearchResults = lazy(() => import("./pages/SearchResults"));
 const PurchaseSummary = lazy(() => import("./pages/PurchaseSummary"));
 const DealerProgramme = lazy(() => import("./pages/DealerProgramme"));
 const PartnerArea = lazy(() => import("./pages/PartnerArea"));
+const PartnerLogin = lazy(() => import("./pages/PartnerLogin"));
 const SecurityPage = lazy(() => import("./pages/SecurityPage"));
 const GiftScratch = lazy(() => import("./pages/GiftScratch"));
 const PlayWin = lazy(() => import("./pages/PlayWin"));
@@ -289,6 +290,11 @@ const App = () => {
                 </FeatureGate>
               } />
               {/* Public: the recruiting page. Guests see both offers and sign in to apply. */}
+              <Route path="/partner/login" element={
+                <FeatureGate feature="dealers">
+                  <PartnerLogin />
+                </FeatureGate>
+              } />
               <Route path="/dealer" element={
                 <FeatureGate feature="dealers">
                   <DealerProgramme />

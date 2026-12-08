@@ -9,7 +9,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Check, CheckCircle2, Gift, GraduationCap, IndianRupee, Save, Settings, Users, X } from 'lucide-react';
+import { Check, CheckCircle2, Gift, GraduationCap, IndianRupee, KeyRound, Plus, Save, Settings, Users, X } from 'lucide-react';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { StatCard } from '@/components/admin/StatCard';
 import { EmptyState } from '@/components/EmptyState';
@@ -42,6 +42,7 @@ import { formatINR, formatNumber } from '@/lib/format';
 import {
   PERKS,
   claimQualifies,
+  cleanRedeemDays,
   normalisePartnerSettings,
   partnerCodeFor,
   partnerTierFor,
@@ -58,6 +59,9 @@ import {
 import { cn } from '@/lib/utils';
 import {
   approvePartner,
+  createPartnerAccount,
+  resetPartnerPassword,
+  setPartnerRates,
   decidePartnerEarning,
   fulfilClaim,
   loadPartnerMoney,
@@ -275,11 +279,25 @@ function PartnerList({ rows, adminUid }: { rows: PartnerRecord[]; adminUid: stri
     [rows],
   );
   const current = rows.find((r) => r.uid === open) ?? null;
+  const [adding, setAdding] = useState(false);
+  const addBar = (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <p className="text-sm text-muted-foreground">Make a coupon for a partner: they sign in with the code as user ID.</p>
+      <Button onClick={() => setAdding(true)}><Plus aria-hidden="true" /> Add partner</Button>
+      {adding && <AddPartnerDialog onClose={() => setAdding(false)} />}
+    </div>
+  );
   if (rows.length === 0) {
-    return <EmptyState icon={Users} as="h2" title="No partners yet" description="Approved partners show up here." />;
+    return (
+      <>
+        {addBar}
+        <EmptyState icon={Users} as="h2" title="No partners yet" description="Add a partner, or approve an application." />
+      </>
+    );
   }
   return (
     <>
+      {addBar}
       <div className="mb-6 grid gap-3 sm:grid-cols-3">
         <StatCard label="Active partners" value={formatNumber(totals.active)} />
         <StatCard label="Sales through codes" value={formatINR(totals.sales)} />
@@ -301,6 +319,9 @@ function PartnerList({ rows, adminUid }: { rows: PartnerRecord[]; adminUid: stri
               <span className="text-xs text-muted-foreground">
                 {(r.tierOverride ?? r.tier) === 'gold' ? 'Gold' : 'Silver'}
                 {r.tierOverride && ' (set by admin)'}
+                {(r.customerPercent || r.commissionPercent) && (
+                  <span className="block">Customer {r.customerPercent ?? '-'}% · Partner {r.commissionPercent ?? '-'}%</span>
+                )}
               </span>
               <dl className="flex gap-6 text-right text-sm tabular-nums">
                 <div><dt className="text-[11px] text-muted-foreground">Sales</dt><dd className="text-foreground">{formatINR(r.lifetimeSales ?? 0)}</dd></div>
@@ -433,6 +454,8 @@ function PartnerDialog({ r, adminUid, onClose }: { r: PartnerRecord; adminUid: s
             </ul>
           </section>
         )}
+
+        <RatesForm r={r} />
 
         <section aria-labelledby={`tier-${r.uid}`} className="space-y-2">
           <Label id={`tier-${r.uid}`}>Tier</Label>
@@ -749,6 +772,21 @@ function SettingsForm() {
           <NumField id="ps-cust" label="Customer discount with a code" suffix="%" value={form.customerDiscountPercent} onChange={(n) => set('customerDiscountPercent', n)} hint="0 = no discount for customers." />
           <NumField id="ps-hold" label="Hold earnings for" suffix="days" value={form.holdDays} onChange={(n) => set('holdDays', n)} hint="Earnings unlock after the return window, or after this many days if that is longer." />
           <NumField id="ps-step" label="1 g silver coin per" suffix="₹" value={form.silverStep} onChange={(n) => set('silverStep', n)} />
+          <div className="space-y-1.5">
+            <Label htmlFor="ps-redeem">Redeem days of the month</Label>
+            <Input
+              id="ps-redeem"
+              inputMode="numeric"
+              defaultValue={form.redeemDays.join(', ')}
+              onBlur={(e) => {
+                const days = cleanRedeemDays(e.target.value);
+                e.target.value = days.join(', ');
+                set('redeemDays', days);
+              }}
+              aria-describedby="ps-redeem-hint"
+            />
+            <p id="ps-redeem-hint" className="text-xs text-muted-foreground">Partners can press Redeem only on these days, e.g. 15, 30 (30 = last day in shorter months).</p>
+          </div>
         </div>
       </section>
 
@@ -772,5 +810,154 @@ function SettingsForm() {
         {saving ? <Spinner /> : <Save aria-hidden="true" />} Save settings
       </Button>
     </form>
+  );
+}
+
+// ─── Coupon partners (client ask 2026-12-08) ───────────────────────────────
+
+function RatesForm({ r }: { r: PartnerRecord }) {
+  const [cust, setCust] = useState(r.customerPercent ? String(r.customerPercent) : '');
+  const [comm, setComm] = useState(r.commissionPercent ? String(r.commissionPercent) : '');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const total = (Number(cust) || 0) + (Number(comm) || 0);
+  const run = async (key: string, fn: () => Promise<void>, ok: string) => {
+    setBusy(key);
+    try {
+      await fn();
+      toast.success(ok);
+      return true;
+    } catch (err) {
+      toast.error(describeError(err));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section aria-labelledby={`rates-${r.uid}`} className="space-y-3 rounded-card border border-border p-4">
+      <h3 id={`rates-${r.uid}`} className="text-sm font-semibold text-foreground">Coupon percentages</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor={`rc-${r.uid}`}>Customer discount %</Label>
+          <Input id={`rc-${r.uid}`} type="number" inputMode="decimal" min="0" max="90" value={cust} onChange={(e) => setCust(e.target.value)} placeholder="Shop setting" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`rk-${r.uid}`}>Partner commission %</Label>
+          <Input id={`rk-${r.uid}`} type="number" inputMode="decimal" min="0" max="90" value={comm} onChange={(e) => setComm(e.target.value)} placeholder="Tier setting" />
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">Total margin {total}%. Commission is on what the customer paid after the discount. Empty = the shop-wide setting. Applies to new orders.</p>
+      <Button
+        size="sm"
+        disabled={busy !== null}
+        onClick={() => void run('rates', () => setPartnerRates(r, { customerPercent: Number(cust) || undefined, commissionPercent: Number(comm) || undefined }), 'Percentages saved')}
+      >
+        {busy === 'rates' ? <Spinner /> : <Save aria-hidden="true" />} Save percentages
+      </Button>
+      {r.codeLogin && (
+        <form
+          className="flex flex-wrap items-end gap-2 border-t border-border pt-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await run('pw', () => resetPartnerPassword(r.uid, password), 'Password changed')) setPassword('');
+          }}
+        >
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Label htmlFor={`rp-${r.uid}`}>New login password</Label>
+            <Input id={`rp-${r.uid}`} value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} autoComplete="new-password" />
+          </div>
+          <Button type="submit" size="sm" variant="outline" disabled={busy !== null || password.length < 8}>
+            {busy === 'pw' ? <Spinner /> : <KeyRound aria-hidden="true" />} Change password
+          </Button>
+          <p className="w-full text-xs text-muted-foreground">User ID: <span className="font-mono">{r.code}</span></p>
+        </form>
+      )}
+    </section>
+  );
+}
+
+const makePassword = () => {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const a = new Uint32Array(10);
+  crypto.getRandomValues(a);
+  return Array.from(a, (n) => abc[n % abc.length]).join('');
+};
+
+function AddPartnerDialog({ onClose }: { onClose: () => void }) {
+  const [f, setF] = useState({ name: '', phone: '', city: '', state: '', code: '', customerPercent: '15', commissionPercent: '10', password: makePassword() });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState<{ code: string; password: string } | null>(null);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setF({ ...f, [k]: k === 'code' ? e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') : e.target.value });
+  const total = (Number(f.customerPercent) || 0) + (Number(f.commissionPercent) || 0);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await createPartnerAccount({
+        name: f.name, business: '', phone: f.phone, city: f.city, state: f.state, code: f.code,
+        customerPercent: Number(f.customerPercent), commissionPercent: Number(f.commissionPercent), password: f.password,
+      });
+      setDone({ code: f.code, password: f.password });
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const field = (k: keyof typeof f, label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <div className="space-y-1.5">
+      <Label htmlFor={`ap-${k}`}>{label}</Label>
+      <Input id={`ap-${k}`} value={f[k]} onChange={set(k)} {...extra} />
+    </div>
+  );
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{done ? 'Partner added' : 'Add partner'}</DialogTitle>
+          <DialogDescription>
+            {done ? 'Give these login details to the partner. They sign in at the Partner login page.' : 'The coupon code is also their user ID for the partner page.'}
+          </DialogDescription>
+        </DialogHeader>
+        {done ? (
+          <div className="space-y-3">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-card border border-border p-4 text-sm">
+              <dt className="text-muted-foreground">Login page</dt><dd className="font-mono">{window.location.origin}/partner/login</dd>
+              <dt className="text-muted-foreground">User ID</dt><dd className="font-mono font-semibold">{done.code}</dd>
+              <dt className="text-muted-foreground">Password</dt><dd className="font-mono font-semibold">{done.password}</dd>
+            </dl>
+            <DialogFooter><Button onClick={onClose}>Done</Button></DialogFooter>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {field('name', 'Partner name', { required: true, minLength: 2, autoComplete: 'off' })}
+              {field('phone', 'Phone', { inputMode: 'tel', autoComplete: 'off' })}
+              {field('city', 'City', { autoComplete: 'off' })}
+              {field('state', 'State', { autoComplete: 'off' })}
+            </div>
+            {field('code', 'Coupon code (user ID)', { required: true, minLength: 4, maxLength: 16, placeholder: 'e.g. RAVI15', className: 'font-mono uppercase tracking-[0.12em]' })}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {field('customerPercent', 'Customer discount %', { type: 'number', inputMode: 'decimal', min: 1, max: 90, required: true })}
+              {field('commissionPercent', 'Partner commission %', { type: 'number', inputMode: 'decimal', min: 1, max: 90, required: true })}
+            </div>
+            <p className="text-xs text-muted-foreground">Total margin {total}%. Commission is on what the customer paid after the discount.</p>
+            <div className="flex items-end gap-2">
+              <div className="flex-1">{field('password', 'Login password', { required: true, minLength: 8, autoComplete: 'off' })}</div>
+              <Button type="button" variant="outline" onClick={() => setF({ ...f, password: makePassword() })}>New</Button>
+            </div>
+            {error && <Notice tone="danger" compact>{error}</Notice>}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+              <Button type="submit" disabled={busy}>{busy ? <Spinner /> : <Plus aria-hidden="true" />} Add partner</Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

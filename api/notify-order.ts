@@ -1668,8 +1668,12 @@ export async function reconcilePartner(
       const [eSnap, sSnap] = await Promise.all([earnings.get(), salesOf.get()]);
       const before = partnerUnlocked(partnerRows(eSnap.docs, sSnap.docs), now.toMillis()).unlockedSales;
       const tier = partnerTierFor(before, s, partner.tierOverride);
-      const rate = family ? 0 : partnerRate(tier, s);
+      // A commission percent the admin set on this partner wins over the tier rate.
+      const ownRate = Number(partner.commissionPercent);
+      const rate = family ? 0 : Number.isFinite(ownRate) && ownRate > 0 && ownRate <= 90 ? ownRate : partnerRate(tier, s);
       const sales = money(payment.partnerSales);
+      // The partner's table shows who bought and for how much (client ask 2026-12-08).
+      const customerName = String(order.shippingAddress?.fullName || order.userName || '').trim().slice(0, 60);
       const deliveredMs = millis(order.deliveredAt) || now.toMillis();
       // The private sales value first: an earning never exists without it.
       await salesOf.doc(rzp).set({
@@ -1685,6 +1689,8 @@ export async function reconcilePartner(
         orderNumber: String(order.orderId || orderId),
         amount: family ? 0 : partnerCommission(sales, rate),
         rate,
+        sales,
+        ...(customerName ? { customerName } : {}),
         tier,
         units: whole(payment.partnerUnits),
         family,
@@ -1801,6 +1807,74 @@ export async function refreshPartnerTotals(
  *          unlocks. Final: a later reconcile never credits it again.
  * Only an earning still 'pending' can be decided. Returns whether it changed.
  */
+/**
+ * Admin: a partner who signs in with the coupon code as user ID and a
+ * password (client ask 2026-12-08). Firebase Auth needs an email, so one is
+ * made from the code (<code>@partner.iconoiq.com, never mailed). 'create'
+ * makes the login and the approved partner with the admin's percentages;
+ * 'password' sets a new password for such a partner. Exported for tests.
+ */
+export const PARTNER_LOGIN_DOMAIN = 'partner.iconoiq.com';
+export async function partnerAccount(
+  auth: Pick<admin.auth.Auth, 'createUser' | 'updateUser' | 'getUser'>,
+  db: admin.firestore.Firestore,
+  body: Record<string, any>,
+  adminUid: string,
+  now: admin.firestore.Timestamp,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const password = String(body.password || '');
+  if (password.length < 8 || password.length > 64) return { status: 400, body: { error: 'Password: 8 to 64 characters.' } };
+  if (body.op === 'password') {
+    const uid = String(body.uid || '');
+    if (!/^[\w-]{1,128}$/.test(uid)) return { status: 400, body: { error: 'invalid uid' } };
+    const p = (await db.collection('partners').doc(uid).get()).data();
+    if (!p || p.codeLogin !== true) return { status: 400, body: { error: 'This partner does not sign in with a code.' } };
+    await auth.updateUser(uid, { password });
+    return { status: 200, body: { ok: true } };
+  }
+  if (body.op !== 'create') return { status: 400, body: { error: 'op must be create|password' } };
+  const code = String(body.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,16}$/.test(code)) return { status: 400, body: { error: 'Coupon code: 4 to 16 letters and numbers.' } };
+  const pct = (v: unknown) => {
+    const n = Math.round(Number(v) * 100) / 100;
+    return Number.isFinite(n) && n > 0 && n <= 90 ? n : null;
+  };
+  const customerPercent = pct(body.customerPercent);
+  const commissionPercent = pct(body.commissionPercent);
+  if (customerPercent === null || commissionPercent === null) return { status: 400, body: { error: 'Percentages: above 0 and up to 90.' } };
+  const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
+  const name = text(body.name, 60);
+  const phone = text(body.phone, 16);
+  const city = text(body.city, 60);
+  const state = text(body.state, 40);
+  if (name.length < 2) return { status: 400, body: { error: 'Enter the partner name.' } };
+  if (phone && !/^[+]?[0-9][0-9 ]{9,14}$/.test(phone)) return { status: 400, body: { error: 'Enter a valid phone number.' } };
+  const [codeSnap, couponSnap] = await Promise.all([
+    db.collection('partnerCodes').doc(code).get(),
+    db.collection('coupons').where('code', '==', code).limit(1).get(),
+  ]);
+  if (codeSnap.exists) return { status: 409, body: { error: 'Another partner has this code.' } };
+  if (!couponSnap.empty) return { status: 409, body: { error: 'A store coupon has this code.' } };
+  const email = `${code.toLowerCase()}@${PARTNER_LOGIN_DOMAIN}`;
+  let uid: string;
+  try {
+    uid = (await auth.createUser({ email, password, displayName: name })).uid;
+  } catch (err: any) {
+    if (err?.code === 'auth/email-already-exists') return { status: 409, body: { error: 'A login for this code already exists.' } };
+    throw err;
+  }
+  await db.runTransaction(async (batch) => {
+  batch.set(db.collection('users').doc(uid), { uid, email, username: name, role: 'user', ...(phone ? { phone } : {}), createdAt: now, updatedAt: now }, { merge: true });
+  batch.set(db.collection('partners').doc(uid), {
+    uid, name, business: text(body.business, 80), phone, city, state,
+    status: 'approved', code, tier: 'silver', codeLogin: true, customerPercent, commissionPercent,
+    appliedAt: now, approvedAt: now, reviewedAt: now, reviewedBy: adminUid, reviewNote: '', updatedAt: now,
+  });
+  batch.set(db.collection('partnerCodes').doc(code), { uid, active: true, customerPercent, updatedAt: now });
+  });
+  return { status: 200, body: { ok: true, uid } };
+}
+
 export async function reviewPartnerEarning(
   db: admin.firestore.Firestore,
   puid: string,
@@ -2687,11 +2761,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const isPlayWin = body.action === 'play-win';
   const isGiftClaim = body.action === 'play-gift-claim';
   const isGiftReview = body.action === 'play-gift-review';
-  if (!orderId && !isRelease && !isPartnerRefresh && !isPartnerReview) return res.status(400).json({ error: 'orderId is required' });
+  const isPartnerAccount = body.action === 'partner-account';
+  if (!orderId && !isRelease && !isPartnerRefresh && !isPartnerReview && !isPartnerAccount) return res.status(400).json({ error: 'orderId is required' });
   // An order id (and a card id, a document id under the caller's own user
   // document) is one path segment: a slash would reach another document.
   if (orderId && !/^[\w-]{1,128}$/.test(orderId)) return res.status(400).json({ error: 'invalid orderId' });
-  if (!isReconcile && !isRelease && !isScratch && !isPartnerRefresh && !isCoinReveal && !isPartnerReview && !isUpiClaim && !isUpiReview && !isPlayWin && !isGiftClaim && !isGiftReview) {
+  if (!isReconcile && !isRelease && !isScratch && !isPartnerRefresh && !isCoinReveal && !isPartnerReview && !isUpiClaim && !isUpiReview && !isPlayWin && !isGiftClaim && !isGiftReview && !isPartnerAccount) {
     if (!audience || !['customer', 'admins', 'delivery'].includes(audience)) {
       return res.status(400).json({ error: 'audience must be customer|admins|delivery' });
     }
@@ -2757,6 +2832,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     } catch (err) {
       console.error('[notify-order] refresh-partner failed:', err instanceof Error ? err.message : err);
       return res.status(503).json({ error: 'refresh_failed' });
+    }
+  }
+
+  if (isPartnerAccount) {
+    if (!isAdmin) return res.status(403).json({ error: 'admins only' });
+    try {
+      const r = await partnerAccount(auth, db, body, callerUid, admin.firestore.Timestamp.now());
+      return res.status(r.status).json(r.body);
+    } catch (err) {
+      console.error('[notify-order] partner-account failed:', err instanceof Error ? err.message : err);
+      return res.status(503).json({ error: 'Could not save the partner. Try again.' });
     }
   }
 

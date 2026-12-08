@@ -173,7 +173,7 @@ export default function AdminBusinessPartners() {
   return (
     <div className="space-y-8">
       <AdminPageHeader
-        title="Business partners"
+        title="Directors"
         description="The partners of ICONOIQ, their share, and the money in and out. Only store sales and dealer sales are shared."
         actions={<Button onClick={() => setPartnerDraft({ ...emptyPartner })}><Plus className="mr-1.5 size-4" />Add partner</Button>}
       />

@@ -301,10 +301,12 @@ async function partnerCodeAsCoupon(raw: string, cartTotal: number, userId?: stri
     getDoc(doc(db, 'partnerCodes', code)),
   ]);
   const settings = normalisePartnerSettings(settingsSnap.exists() ? (settingsSnap.data() as Partial<PartnerSettings>) : null);
-  const link = linkSnap.exists() ? (linkSnap.data() as { uid?: string; active?: boolean }) : null;
+  const link = linkSnap.exists() ? (linkSnap.data() as { uid?: string; active?: boolean; customerPercent?: unknown }) : null;
   if (!settings.enabled || !link?.uid || link.active === false) return null;
   const family = !!userId && userId === link.uid;
-  let percent = partnerDiscountPercent(false, 'silver', settings);
+  // The coupon's own customer percent (set per partner by the admin; mirrored here from partners/<uid>).
+  const own = Number(link.customerPercent);
+  let percent = Number.isFinite(own) && own > 0 && own <= 90 ? own : partnerDiscountPercent(false, 'silver', settings);
   if (family) {
     const me = await getDoc(doc(db, 'partners', userId));
     const p = me.exists() ? (me.data() as { status?: string; code?: string; tier?: unknown; tierOverride?: unknown }) : null;
@@ -313,7 +315,7 @@ async function partnerCodeAsCoupon(raw: string, cartTotal: number, userId?: stri
   }
   const coupon: Coupon = {
     code,
-    description: family ? 'Your partner family discount' : 'Academy partner code',
+    description: family ? 'Your partner family discount' : 'Partner coupon',
     type: 'percent',
     value: percent,
     minOrderValue: 0,

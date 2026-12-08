@@ -80,9 +80,9 @@ test('reconcile: nothing until delivered; then 15% credited once, held until the
   assert.ok(e.unlockAt.toMillis() >= Date.now() + 6 * 86_400_000, 'unlocks after the 7-day return window');
   const p = db.read(`partners/${PUID}`)!;
   assert.deepEqual([sales(db), p.unitsSold, p.earnedTotal, p.tier], [1000, 2, 150, 'silver']);
-  // Spec decision 6: no sales value anywhere the partner can read.
+  // Spec decision 6 (lifetime total stays private); client ask 2026-12-08: each order's purchase value is shown to the partner.
   assert.equal(p.lifetimeSales, undefined, 'not on the partner doc');
-  assert.equal(e.sales, undefined, 'not on the earning');
+  assert.equal(e.sales, 1000, 'the purchase value is on the earning for the partner table');
   assert.equal(db.read(`partnerPrivate/${PUID}/orders/o1`)!.sales, 1000, 'kept privately per order');
   assert.deepEqual([p.silverGrams, p.perksUnlocked], [0, ['catalogue', 'photos']]);
   const o = db.read('orders/o1')!;

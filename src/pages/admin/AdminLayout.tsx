@@ -169,8 +169,8 @@ const AdminLayout = () => {
       ? [{ path: '/admin/delivery-boys', icon: Truck, label: 'Delivery boys' }]
       : []),
     { path: '/admin/customers', icon: Users2, label: 'Customers' },
-    { path: '/admin/business-partners', icon: PieChart, label: 'Business partners' },
-    ...(isOn('dealers') ? [{ path: '/admin/dealers', icon: Handshake, label: 'Dealers', count: pendingDealers }] : []),
+    { path: '/admin/business-partners', icon: PieChart, label: 'Directors' },
+    ...(isOn('dealers') ? [{ path: '/admin/dealers', icon: Handshake, label: 'Stockist / Distributor', count: pendingDealers }] : []),
     ...(isOn('dealers') ? [{ path: '/admin/partners', icon: GraduationCap, label: 'Partners', count: pendingPartners }] : []),
     { path: '/admin/coupons', icon: Ticket, label: 'Coupons' },
     ...(isOn('giftCards') ? [{ path: '/admin/gift-cards', icon: Gift, label: 'Gift cards' }] : []),

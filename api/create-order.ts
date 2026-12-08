@@ -942,7 +942,9 @@ export async function resolvePartnerCode(
   if (!partner || partner.status !== 'approved' || partner.code !== code) return null;
   const family = !!uid && uid === link.uid;
   const tier = partnerTierFor(Number(privateSnap.data()?.unlockedSales) || 0, settings, partner.tierOverride);
-  const percent = partnerDiscountPercent(family, tier, settings);
+  // A customer percent the admin set on this partner's coupon wins over the shop-wide one.
+  const own = Number(partner.customerPercent);
+  const percent = !family && Number.isFinite(own) && own > 0 && own <= 90 ? own : partnerDiscountPercent(family, tier, settings);
   return { partnerUid: link.uid, code, family, percent, discount: partnerDiscount(subtotal, percent) };
 }
 

@@ -2,6 +2,7 @@ import {
   collection,
   collectionGroup,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -24,6 +25,7 @@ import {
   claimId,
   cleanPartnerCode,
   normalisePartnerSettings,
+  ownPercent,
   partnerView,
   DEFAULT_PERK_RULES,
   type ClaimLike,
@@ -60,6 +62,11 @@ export interface PartnerRecord extends PartnerApplicationInput {
   code: string;
   tier: PartnerTier;
   tierOverride: PartnerTier | null;
+  /** Admin-set per coupon (client ask 2026-12-08): the customer's discount and the partner's commission. Unset = the shop-wide settings. */
+  customerPercent?: number;
+  commissionPercent?: number;
+  /** The partner signs in with the coupon code as user ID (an account the admin made). */
+  codeLogin?: boolean;
   appliedAtMs: number;
   approvedAtMs: number;
   reviewedAtMs: number;
@@ -111,6 +118,9 @@ function toRecord(id: string, d: DocumentData): PartnerRecord {
     code: str(d.code),
     tier: tierOf(d.tier) ?? 'silver',
     tierOverride: tierOf(d.tierOverride),
+    customerPercent: ownPercent(d.customerPercent),
+    commissionPercent: ownPercent(d.commissionPercent),
+    codeLogin: d.codeLogin === true,
     appliedAtMs: ms(d.appliedAt),
     approvedAtMs: ms(d.approvedAt),
     reviewedAtMs: ms(d.reviewedAt),
@@ -136,6 +146,8 @@ const toEarning = (id: string, d: DocumentData): EarningRow => ({
   unlockAtMs: ms(d.unlockAt),
   orderNumber: str(d.orderNumber) || undefined,
   review: d.review === 'pending' || d.review === 'cleared' || d.review === 'own' ? d.review : undefined,
+  sales: typeof d.sales === 'number' ? d.sales : undefined,
+  customerName: str(d.customerName) || undefined,
 });
 
 const toPayout = (id: string, d: DocumentData): PayoutRow => ({
@@ -368,6 +380,42 @@ export async function partnerCodeProblem(code: string, uid: string): Promise<str
   return null;
 }
 
+/** The customer percent travels with the code so the checkout preview can read it (partners/<uid> is private). */
+const codeRates = (r: Pick<PartnerRecord, 'customerPercent'>) => ({ customerPercent: r.customerPercent ?? deleteField() });
+
+/** Set (or clear, with undefined) a partner's own percentages. */
+export async function setPartnerRates(record: PartnerRecord, rates: { customerPercent?: number; commissionPercent?: number }) {
+  const c = ownPercent(rates.customerPercent);
+  const k = ownPercent(rates.commissionPercent);
+  const batch = writeBatch(db);
+  batch.update(partnerRef(record.uid), { customerPercent: c ?? deleteField(), commissionPercent: k ?? deleteField(), updatedAt: serverTimestamp() });
+  if (record.code) batch.set(doc(db, 'partnerCodes', record.code), { customerPercent: c ?? deleteField(), updatedAt: serverTimestamp() }, { merge: true });
+  await batch.commit();
+}
+
+export interface NewPartnerInput extends PartnerApplicationInput {
+  code: string;
+  customerPercent: number;
+  commissionPercent: number;
+  password: string;
+}
+
+/**
+ * Admin: make a partner who signs in with their coupon code and a password
+ * (client ask 2026-12-08). The server creates the login and the approved
+ * partner in one go. Throws the server's message.
+ */
+export async function createPartnerAccount(input: NewPartnerInput) {
+  const r = await rewardsAction({ action: 'partner-account', op: 'create', ...input, code: cleanPartnerCode(input.code) });
+  if (!r.ok) throw new Error(r.detail || 'Could not create the partner.');
+}
+
+/** Admin: a new password for a coupon-code partner. */
+export async function resetPartnerPassword(uid: string, password: string) {
+  const r = await rewardsAction({ action: 'partner-account', op: 'password', uid, password });
+  if (!r.ok) throw new Error(r.detail || 'Could not change the password.');
+}
+
 /** Approve (or change the code of) a partner: the code is reserved in partnerCodes in the same write. */
 export async function approvePartner(record: PartnerRecord, rawCode: string, adminUid: string) {
   const code = cleanPartnerCode(rawCode);
@@ -375,7 +423,7 @@ export async function approvePartner(record: PartnerRecord, rawCode: string, adm
   if (problem) throw new Error(problem);
   const batch = writeBatch(db);
   if (record.code && record.code !== code) batch.delete(doc(db, 'partnerCodes', record.code));
-  batch.set(doc(db, 'partnerCodes', code), { uid: record.uid, active: true, updatedAt: serverTimestamp() });
+  batch.set(doc(db, 'partnerCodes', code), { uid: record.uid, active: true, ...codeRates(record), updatedAt: serverTimestamp() }, { merge: true });
   batch.update(partnerRef(record.uid), {
     status: 'approved',
     code,
@@ -399,7 +447,7 @@ export async function reviewPartner(record: PartnerRecord, action: 'reject' | 's
     reviewedBy: adminUid,
     updatedAt: serverTimestamp(),
   });
-  if (record.code) batch.set(doc(db, 'partnerCodes', record.code), { uid: record.uid, active: status === 'approved', updatedAt: serverTimestamp() });
+  if (record.code) batch.set(doc(db, 'partnerCodes', record.code), { uid: record.uid, active: status === 'approved', ...codeRates(record), updatedAt: serverTimestamp() }, { merge: true });
   await batch.commit();
 }
 

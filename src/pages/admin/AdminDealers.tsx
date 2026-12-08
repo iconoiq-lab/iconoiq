@@ -283,7 +283,7 @@ export function DealersView({ records, error, onRetry, onReview }: DealersViewPr
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <AdminPageHeader
-        title="Dealers"
+        title="Stockist / Distributor"
         description="Review business applications and choose who sees dealer prices."
         className="pb-0"
         actions={

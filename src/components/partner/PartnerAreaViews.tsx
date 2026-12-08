@@ -21,6 +21,9 @@ import {
   monthLabel,
   partnerMonthKey,
   partnerRate,
+  isRedeemDay,
+  nextRedeemDay,
+  redeemDaysText,
   perkStates,
   redeemableAmount,
   silverPot,
@@ -119,8 +122,13 @@ const Stat = ({ label, value, hint }: { label: string; value: string; hint?: str
 );
 
 const AccountTab = ({ record, settings, earnings, payouts, claims, nowMs, busy, onReceived, onRequestPayout }: PartnerAreaViewProps) => {
-  const rate = partnerRate(record.tierOverride ?? record.tier, settings);
+  const rate = record.commissionPercent ?? partnerRate(record.tierOverride ?? record.tier, settings);
   const month = partnerMonthKey(nowMs);
+  const redeemOpen = isRedeemDay(settings.redeemDays, nowMs);
+  // Client ask 2026-12-08: a small table of who bought with the code, newest first.
+  const rows = earnings
+    .filter((r) => !r.family && r.state !== 'void')
+    .sort((a, b) => (b.unlockAtMs || 0) - (a.unlockAtMs || 0));
   const byMonth = useMemo(() => earningsByMonth(earnings), [earnings]);
   const thisMonth = byMonth.find((m) => m.month === month)?.amount ?? 0;
   const toSettle = redeemableAmount(earnings, payouts, nowMs);
@@ -155,7 +163,7 @@ const AccountTab = ({ record, settings, earnings, payouts, claims, nowMs, busy, 
             </div>
             <div>
               <dt className="text-[10px] font-bold uppercase tracking-[0.18em] text-charcoal-foreground/70">My percentage</dt>
-              <dd className="mt-1 text-sm font-semibold tabular-nums">{rate}%</dd>
+              <dd className="mt-1 text-sm font-semibold tabular-nums">{rate}%{record.customerPercent ? <span className="block text-xs font-normal text-charcoal-foreground/70">Customer gets {record.customerPercent}% off</span> : null}</dd>
             </div>
           </dl>
         </section>
@@ -173,6 +181,10 @@ const AccountTab = ({ record, settings, earnings, payouts, claims, nowMs, busy, 
               />
               {openRequest ? (
                 <StatusBadge tone="info" icon={Wallet} label={`Payout requested ${formatDMY(openRequest.createdAtMs || 0)}`} />
+              ) : !redeemOpen ? (
+                <p className="max-w-[14rem] text-right text-xs text-muted-foreground">
+                  Redeem opens on the {redeemDaysText(settings.redeemDays)} of every month. Next: <span className="font-semibold text-foreground">{nextRedeemDay(settings.redeemDays, nowMs)}</span>
+                </p>
               ) : (
                 <Button
                   disabled={!(toSettle > 0) || busy === 'payout' || record.status !== 'approved'}
@@ -189,6 +201,51 @@ const AccountTab = ({ record, settings, earnings, payouts, claims, nowMs, busy, 
       </div>
 
       <div className="space-y-6">
+        <section aria-labelledby="pa-customers" className="panel tx-sheet p-6">
+          <h2 id="pa-customers" className={cn(panelHeading, 'mb-4')}>My customers</h2>
+          {rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">When a customer buys with your code, it shows here once the order is delivered.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-foreground/10">
+              <table className="w-full border-collapse text-[13px] sm:text-sm">
+                <thead className="bg-foreground/[0.04] text-left text-[11px] font-bold uppercase tracking-[0.06em] sm:tracking-[0.12em] text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="px-2.5 sm:px-3 py-2.5">Customer</th>
+                    <th scope="col" className="px-2.5 sm:px-3 py-2.5 text-right">Purchase</th>
+                    <th scope="col" className="px-2.5 sm:px-3 py-2.5 text-right">Commission</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-foreground/[0.06]">
+                  {rows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="max-w-[8rem] truncate sm:max-w-[14rem] px-2.5 sm:px-3 py-2.5 text-foreground">{r.customerName || r.orderNumber || 'Customer'}</td>
+                      <td className="px-2.5 sm:px-3 py-2.5 text-right tabular-nums">{typeof r.sales === 'number' ? formatINR(r.sales) : '-'}</td>
+                      <td className="px-2.5 sm:px-3 py-2.5 text-right tabular-nums">
+                        <span className="font-semibold text-foreground">{formatINR(r.amount)}</span>
+                        <span className="block text-xs text-muted-foreground sm:ml-1 sm:inline">({r.rate}%)</span>
+                        {(r.state === 'held' || r.review === 'pending' || r.unlockAtMs > nowMs) && (
+                          <span className="block text-[11px] text-muted-foreground">Unlocks after return window</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="border-t-2 border-foreground/15 font-semibold">
+                  <tr>
+                    <th scope="row" className="px-2.5 sm:px-3 py-2.5 text-left">Total</th>
+                    <td className="px-2.5 sm:px-3 py-2.5 text-right tabular-nums">{formatINR(rows.reduce((t, r) => t + (Number(r.sales) || 0), 0))}</td>
+                    <td className="px-2.5 sm:px-3 py-2.5 text-right tabular-nums">{formatINR(commission)}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row" colSpan={2} className="px-2.5 sm:px-3 pb-3 text-left text-primary">We owe you now</th>
+                    <td className="px-2.5 sm:px-3 pb-3 text-right tabular-nums text-primary">{formatINR(toSettle)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </section>
+
         <section aria-labelledby="pa-payouts" className="panel tx-sheet p-6">
           <h2 id="pa-payouts" className={cn(panelHeading, 'mb-4')}>Payouts</h2>
           {payouts.length === 0 ? (
@@ -360,7 +417,7 @@ const SupportTab = ({ record, settings, claims, nowMs, busy, onRedeem, active }:
 // ─── My claims ─────────────────────────────────────────────────────────────
 
 const ClaimsTab = ({ record, settings, claims, nowMs, busy, onRedeem, onClaimSilver, active }: PartnerAreaViewProps & { active: boolean }) => {
-  const rate = partnerRate(record.tierOverride ?? record.tier, settings);
+  const rate = record.commissionPercent ?? partnerRate(record.tierOverride ?? record.tier, settings);
   const trip = perkStates(record.perksUnlocked, settings, claims, nowMs).find((s) => s.def.id === 'trip')!;
   const tripClaim = claims.find((c) => c.perk === 'trip');
   const pot = silverPot(record.silverGrams, claims);
