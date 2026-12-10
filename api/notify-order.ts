@@ -490,7 +490,7 @@ interface CoinGiftSettings {
   enabled: boolean;
   /** Rupees of goods (cart value before coupons, delivery and rewards) at or above which an order gets a coin. */
   minOrder: number;
-  /** Every Nth coin order is gold (4: orders 4, 8, 12 ...). */
+  /** Every Nth coin order is gold (4: orders 4, 8, 12 ...); 0 = never gold, all silver. */
   goldEvery: number;
 }
 
@@ -505,13 +505,13 @@ function normaliseCoinSettings(raw: Partial<CoinGiftSettings> | null | undefined
   return {
     enabled: raw?.enabled === true,
     minOrder: whole(raw?.minOrder, d.minOrder, 0, 10_000_000),
-    goldEvery: whole(raw?.goldEvery, d.goldEvery, 1, 100),
+    goldEvery: whole(raw?.goldEvery, d.goldEvery, 0, 100),
   };
 }
 
 /** The coin for place `seq` (1-based) in the customer's current run of coins; the run ends with a gold one. */
 function coinTypeFor(seq: number, s: CoinGiftSettings): CoinType {
-  return seq >= s.goldEvery ? 'gold' : 'silver';
+  return s.goldEvery > 0 && seq >= s.goldEvery ? 'gold' : 'silver';
 }
 
 /** One of the customer's other coins that is still active. */
@@ -620,6 +620,27 @@ interface PlayWinSettings {
   prizes: PlayPrize[];
   /** Weight of "better luck next time". */
   noWinWeight: number;
+  /**
+   * Slot machine (client ask 2026-12-10): it gives only products, never points
+   * or codes. Three of the same product in a row wins that product, shipped free.
+   * Percent of slot games that win (0-50, one decimal).
+   */
+  slotWinPercent: number;
+  /** Products at or above this price (rupees) are the rare ones. */
+  slotCostlyAbove: number;
+  /** Percent of slot wins that may be a rare product (0-100, one decimal). */
+  slotCostlyPercent: number;
+  /** Days the winner has to claim a won product. */
+  slotClaimDays: number;
+}
+
+/** A product the slot machine can land on (from the storefront catalog). */
+interface SlotProduct {
+  id: string;
+  name: string;
+  /** Selling price in rupees. */
+  price: number;
+  image: string;
 }
 
 const PLAY_GAMES: PlayGame[] = ['wheel', 'slot', 'scratch'];
@@ -639,12 +660,20 @@ const DEFAULT_PLAY_SETTINGS: PlayWinSettings = {
     { label: '₹100 GIFT', type: 'flat', value: 100, minOrder: 999, maxDiscount: 0, validDays: 30, weight: 8 },
   ],
   noWinWeight: 20,
+  slotWinPercent: 3,
+  slotCostlyAbove: 1500,
+  slotCostlyPercent: 1,
+  slotClaimDays: 15,
 };
 
 function normalisePlaySettings(raw: Partial<PlayWinSettings> | null | undefined): PlayWinSettings {
   const whole = (v: unknown, fallback: number, min: number, max: number) => {
     const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
     return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
+  };
+  const tenth = (v: unknown, fallback: number, min: number, max: number) => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n * 10) / 10)) : fallback;
   };
   const d = DEFAULT_PLAY_SETTINGS;
   const rows: unknown[] = Array.isArray(raw?.prizes) ? (raw!.prizes as unknown[]) : d.prizes;
@@ -680,6 +709,10 @@ function normalisePlaySettings(raw: Partial<PlayWinSettings> | null | undefined)
     games,
     prizes,
     noWinWeight: whole(raw?.noWinWeight, d.noWinWeight, 0, 1_000),
+    slotWinPercent: tenth(raw?.slotWinPercent, d.slotWinPercent, 0, 50),
+    slotCostlyAbove: whole(raw?.slotCostlyAbove, d.slotCostlyAbove, 0, 10_000_000),
+    slotCostlyPercent: tenth(raw?.slotCostlyPercent, d.slotCostlyPercent, 0, 100),
+    slotClaimDays: whole(raw?.slotClaimDays, d.slotClaimDays, 1, 365),
   };
 }
 
@@ -699,6 +732,35 @@ function drawPlayPrize(s: PlayWinSettings, roll: number): number {
     r -= s.prizes[i].weight;
   }
   return -1;
+}
+
+/**
+ * The product a slot game wins, as an index into `products`, or -1 for no win.
+ * `roll(n)` returns a whole number in [0, n). First a win roll (per thousand),
+ * then whether this win may be a rare product (price at or above
+ * slotCostlyAbove), then which product. Only products that are in stock and
+ * have a photo should be passed in. No ordinary product: no win.
+ */
+function drawSlotProduct(s: PlayWinSettings, products: SlotProduct[], roll: (n: number) => number): number {
+  if (!products.length) return -1;
+  if (!(Math.floor(roll(1000)) < Math.round(s.slotWinPercent * 10))) return -1;
+  const costly = Math.floor(roll(1000)) < Math.round(s.slotCostlyPercent * 10);
+  const pool: number[] = [];
+  products.forEach((p, i) => {
+    if ((p.price >= s.slotCostlyAbove) === costly) pool.push(i);
+  });
+  if (!pool.length) {
+    if (!costly) return -1;
+    products.forEach((p, i) => p.price < s.slotCostlyAbove && pool.push(i));
+    if (!pool.length) return -1;
+  }
+  const k = Math.floor(roll(pool.length));
+  return k >= 0 && k < pool.length ? pool[k] : -1;
+}
+
+/** "Claim it within N days…" for a product won on the slot machine. */
+function slotPrizeTerms(s: PlayWinSettings): string {
+  return `Claim it within ${s.slotClaimDays} day${s.slotClaimDays === 1 ? '' : 's'}: tell us where to send it, and we deliver it free.`;
 }
 
 /** "10% OFF", "₹100 OFF", "20 POINTS", or the admin's own label. */
@@ -2097,6 +2159,40 @@ async function revealCoinGift(
  * or a free game with the same nonce, returns the stored result, never a
  * fresh draw.
  */
+/**
+ * What the slot machine can land on: listed, in-stock products with a photo,
+ * read from the public catalog snapshot (one cached file, no Firestore reads),
+ * with a Firestore fallback when the snapshot cannot be read.
+ */
+let slotCache: { at: number; list: SlotProduct[] } | null = null;
+async function slotCandidates(db: admin.firestore.Firestore): Promise<SlotProduct[]> {
+  if (slotCache && Date.now() - slotCache.at < 10 * 60_000) return slotCache.list;
+  type Row = { id?: string; name?: string; price?: unknown; demo?: unknown; flags?: { isActive?: unknown }; inventory?: { stock?: unknown }; media?: { thumbnail?: unknown; images?: unknown } };
+  let rows: Row[] | null = null;
+  const base = (process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  if (base) {
+    try {
+      const resp = await fetch(`${base}/catalog/products.json`);
+      if (resp.ok) rows = ((await resp.json()) as { products?: Row[] }).products || null;
+    } catch (err) {
+      console.warn('[notify-order] slot: catalog unavailable:', err instanceof Error ? err.message : err);
+    }
+  }
+  if (!rows) {
+    const snap = await db.collection('products').where('flags.isActive', '==', true).get();
+    rows = snap.docs.map((x) => ({ id: x.id, ...(x.data() as Row) }));
+  }
+  const list: SlotProduct[] = [];
+  for (const r of rows) {
+    const image = typeof r.media?.thumbnail === 'string' && r.media.thumbnail ? r.media.thumbnail : Array.isArray(r.media?.images) && typeof r.media!.images[0] === 'string' ? (r.media!.images[0] as string) : '';
+    const price = Number(r.price);
+    if (!r.id || r.demo === true || r.flags?.isActive !== true || !image || !(Number(r.inventory?.stock) > 0) || !(price > 0)) continue;
+    list.push({ id: r.id, name: String(r.name || 'Product').trim(), price, image });
+  }
+  slotCache = { at: Date.now(), list };
+  return list;
+}
+
 export async function playWinChance(
   db: admin.firestore.Firestore,
   uid: string,
@@ -2130,9 +2226,13 @@ export async function playWinChance(
       couponCode: String(d.couponCode || ''),
       expiresAtMs: millis(d.expiresAt),
       giftStatus: String(d.giftStatus || ''),
+      productId: String(d.productId || ''),
+      productImage: String(d.productImage || ''),
       game: d.game,
     },
   });
+  // The slot machine gives only products (client ask 2026-12-10): read what it can land on before the transaction.
+  const slotProducts = game === 'slot' ? await slotCandidates(db) : [];
   return db.runTransaction(async (tx) => {
     const nowMs = Date.now();
     let playRef: admin.firestore.DocumentReference;
@@ -2174,9 +2274,38 @@ export async function playWinChance(
       const unlockDays = normaliseRewardSettings(rw.exists ? (rw.data() as Partial<RewardSettings>) : null).unlockDays;
       pointsUnlockAt = admin.firestore.Timestamp.fromMillis(unlockAtMs(nowMs, order.deliveredAt, unlockDays));
     }
+    const now = admin.firestore.Timestamp.now();
+    if (game === 'slot') {
+      const k = drawSlotProduct(s, slotProducts, roll);
+      const won = k >= 0 ? slotProducts[k] : null;
+      const slotRecord: Record<string, unknown> = {
+        orderId: free ? playRef.id : rzp,
+        orderNumber,
+        game,
+        won: !!won,
+        prizeIndex: -1,
+        prizeType: won ? 'gift' : '',
+        points: 0,
+        label: won ? won.name.slice(0, 80) : '',
+        terms: won ? slotPrizeTerms(s) : '',
+        couponCode: '',
+        playedAt: now,
+        ...(won
+          ? {
+              productId: won.id,
+              productImage: won.image,
+              productPrice: won.price,
+              giftStatus: 'unclaimed',
+              expiresAt: admin.firestore.Timestamp.fromMillis(nowMs + s.slotClaimDays * 86_400_000),
+            }
+          : {}),
+        ...(free ? { nonce } : {}),
+      };
+      tx.create(playRef, slotRecord);
+      return reply(playRef.id, slotRecord);
+    }
     const total = playTotalWeight(s);
     const index = total > 0 ? drawPlayPrize(s, roll(total)) : -1;
-    const now = admin.firestore.Timestamp.now();
     const p = index >= 0 ? s.prizes[index] : null;
     const record: Record<string, unknown> = {
       orderId: free ? playRef.id : rzp,
@@ -2326,6 +2455,7 @@ export async function claimPlayGift(
       uid,
       playId,
       label: String(d.label || 'Gift'),
+      ...(typeof d.productId === 'string' && d.productId ? { productId: d.productId, productImage: String(d.productImage || '') } : {}),
       orderNumber: String(d.orderNumber || ''),
       wonAt: d.playedAt || now,
       address,

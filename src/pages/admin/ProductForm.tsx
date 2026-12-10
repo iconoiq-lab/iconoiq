@@ -530,7 +530,7 @@ const ProductForm = () => {
       if (reList) {
         setStatusNote('Back in stock. This product goes live again when you save.');
       } else if (units <= 0 && formData.isActive) {
-        setStatusNote('Stock is 0. This product will be hidden from the store when you save.');
+        setStatusNote('Stock is 0. Shoppers will see it as "Out of stock" and cannot buy it until you add stock.');
       } else if (units > 0) {
         setStatusNote(null);
       }
@@ -754,11 +754,11 @@ const ProductForm = () => {
         if (spec.label.trim()) specsObj[spec.label.trim().toLowerCase()] = spec.value.trim();
       });
 
-      // Nothing sells with no stock, so a product saved at 0 is hidden even if
-      // the Active switch was left on. It comes back by itself on restock.
+      // A product at 0 stays live with an "Out of stock" label (client ask
+      // 2026-12-10); the storefront blocks buying it until stock is added.
       const stockUnits = parseInt(formData.stock) || 0;
-      const goesLive = formData.isActive && stockUnits > 0;
-      const hiddenForStock = formData.isActive && stockUnits <= 0;
+      const goesLive = formData.isActive;
+      const hiddenForStock = false; // kept for the toast branches below
 
       const productData: Omit<Product, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'> = {
         name: formData.name,
@@ -783,9 +783,7 @@ const ProductForm = () => {
         // it is never switched back on automatically.
         inactiveReason: goesLive
           ? null
-          : stockUnits <= 0
-            ? 'outOfStock'
-            : inactiveReason === 'noImages' && images.length === 0
+          : inactiveReason === 'noImages' && images.length === 0
               ? 'noImages'
               : null,
         // Delivery: only written when the admin explicitly overrides the
@@ -841,8 +839,8 @@ const ProductForm = () => {
         // Say so plainly - a product that "saved" but no longer shows on the
         // storefront otherwise looks like a failed save.
         toast({
-          title: 'Saved, but hidden: out of stock',
-          description: `${formData.name} has 0 in stock, so it is hidden from the store. It goes live again as soon as you add stock.`,
+          title: 'Saved: shown as out of stock',
+          description: `${formData.name} has 0 in stock. Shoppers see it with an "Out of stock" label until you add stock.`,
           variant: 'destructive',
         });
       } else {

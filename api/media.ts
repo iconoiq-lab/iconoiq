@@ -11,6 +11,7 @@ const STORE_DESCRIPTION = 'Indian iconography learning kits inspired by Shilpa S
  *
  *   GET  /api/media                      -> usage vs free tier (admin)
  *   GET  /api/media?og=product&id=<id>   -> link-preview HTML for WhatsApp etc. (public)
+ *   GET  /api/media?og=play              -> link-preview HTML for /play (public)
  *   GET  /api/media?catalog=1            -> the catalog snapshot, for /catalog/products.json (public)
  *   GET  /api/media?sitemap=1            -> sitemap.xml (public)
  *   GET  /api/media?llms=1               -> llms.txt (public)
@@ -954,6 +955,21 @@ async function previewImage(product: PreviewProduct | null): Promise<string | nu
   return src;
 }
 
+/** /play shared on WhatsApp etc.: the Play & Win picture with the ICONOIQ logo (client ask 2026-12-10). */
+async function handlePlayPreview(req: VercelRequest, res: VercelResponse) {
+  const header = (name: string) => String(req.headers[name] || '').split(',')[0].trim();
+  const host = header('x-forwarded-host') || header('host');
+  const origin = host ? `${header('x-forwarded-proto') || 'https'}://${host}` : '';
+  const html = productPreviewHtml(
+    { name: 'Play & Win', description: 'Play free games and win products, gift cards and discounts. Spin the wheel, pull the slot lever or scratch a card.' },
+    `${origin}/play`,
+    `${origin}/og-play.jpg`,
+  ).replace('<meta property="og:type" content="product">', '<meta property="og:type" content="website">');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600');
+  return res.status(200).send(html);
+}
+
 async function handleProductPreview(req: VercelRequest, res: VercelResponse) {
   const params = new URL(req.url || '/', 'http://localhost').searchParams;
   const id = params.get('id') || '';
@@ -1208,6 +1224,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'GET' && /[?&]og=product(&|$)/.test(req.url || '')) {
       return await handleProductPreview(req, res);
     }
+    if (req.method === 'GET' && /[?&]og=play(&|$)/.test(req.url || '')) return await handlePlayPreview(req, res);
     if (req.method === 'GET' && /[?&]catalog=1(&|$)/.test(req.url || '')) return await handleCatalogFeed(res);
     if (req.method === 'GET' && /[?&]sitemap=1(&|$)/.test(req.url || '')) return await handleSitemap(req, res);
     if (req.method === 'GET' && /[?&]llms=1(&|$)/.test(req.url || '')) return await handleLlms(req, res);

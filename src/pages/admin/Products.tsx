@@ -485,7 +485,7 @@ const Products = () => {
           <span className="font-semibold">
             {statusCounts.soldOut} product{statusCounts.soldOut === 1 ? ' is' : 's are'} out of stock
           </span>{' '}
-          and hidden from the store. Add stock to put {statusCounts.soldOut === 1 ? 'it' : 'them'} back on sale.
+          and shown to shoppers with an "Out of stock" label. Add stock to put {statusCounts.soldOut === 1 ? 'it' : 'them'} back on sale.
         </Notice>
       )}
 

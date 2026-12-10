@@ -17,7 +17,7 @@ interface CoinGiftSettings {
   enabled: boolean;
   /** Rupees of goods (cart value before coupons, delivery and rewards) at or above which an order gets a coin. */
   minOrder: number;
-  /** Every Nth coin order is gold (4: orders 4, 8, 12 ...). */
+  /** Every Nth coin order is gold (4: orders 4, 8, 12 ...); 0 = never gold, all silver. */
   goldEvery: number;
 }
 
@@ -32,13 +32,13 @@ function normaliseCoinSettings(raw: Partial<CoinGiftSettings> | null | undefined
   return {
     enabled: raw?.enabled === true,
     minOrder: whole(raw?.minOrder, d.minOrder, 0, 10_000_000),
-    goldEvery: whole(raw?.goldEvery, d.goldEvery, 1, 100),
+    goldEvery: whole(raw?.goldEvery, d.goldEvery, 0, 100),
   };
 }
 
 /** The coin for place `seq` (1-based) in the customer's current run of coins; the run ends with a gold one. */
 function coinTypeFor(seq: number, s: CoinGiftSettings): CoinType {
-  return seq >= s.goldEvery ? 'gold' : 'silver';
+  return s.goldEvery > 0 && seq >= s.goldEvery ? 'gold' : 'silver';
 }
 
 /** One of the customer's other coins that is still active. */

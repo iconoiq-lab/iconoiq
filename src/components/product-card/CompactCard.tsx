@@ -68,7 +68,11 @@ const CompactCard = ({ product, actions, priority = false }: CardBodyProps) => {
           preset="card"
           priority={priority}
         />
-        {product.isNew && <span className="tag-dark pointer-events-none absolute left-1.5 top-3.5">New</span>}
+        {soldOut ? (
+          <span className="pointer-events-none absolute left-1.5 top-3.5 rounded-full bg-foreground/85 px-2 py-0.5 text-[11px] font-semibold text-background">Out of stock</span>
+        ) : (
+          product.isNew && <span className="tag-dark pointer-events-none absolute left-1.5 top-3.5">New</span>
+        )}
         <WishlistToggle
           name={product.title}
           saved={saved}

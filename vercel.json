@@ -5,7 +5,10 @@
     {
       "source": "/assets/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     }
   ],
@@ -50,6 +53,17 @@
         }
       ],
       "destination": "/api/media?og=product&id=:id"
+    },
+    {
+      "source": "/play",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|facebookexternalhit|Facebot|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|SkypeUriPreview|Pinterest|redditbot|Embedly|vkShare).*"
+        }
+      ],
+      "destination": "/api/media?og=play"
     },
     {
       "source": "/((?!api/).*)",

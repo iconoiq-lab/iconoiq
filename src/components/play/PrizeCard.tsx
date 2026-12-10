@@ -1,3 +1,4 @@
+import { mediaPreviewUrl } from '@/lib/mediaUrl';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Copy, Gift, RotateCw, ShoppingBag, Sparkles, Wallet } from 'lucide-react';
@@ -100,7 +101,15 @@ export function PrizeCard({ result, celebrate, onPlayAgain }: PrizeCardProps) {
       {result.won ? (
         <div className="relative overflow-hidden rounded-panel bg-card shadow-panel ring-1 ring-highlight-soft/40">
           <div className="tx-slate tx-contour relative px-6 pb-7 pt-6 text-center text-charcoal-foreground">
-            <Sparkles aria-hidden="true" className="mx-auto size-6 text-highlight-soft" />
+            {result.productImage ? (
+              <img
+                src={mediaPreviewUrl(result.productImage) || result.productImage}
+                alt={result.label}
+                className="mx-auto size-28 rounded-card bg-white object-cover shadow-panel ring-2 ring-highlight-soft/60"
+              />
+            ) : (
+              <Sparkles aria-hidden="true" className="mx-auto size-6 text-highlight-soft" />
+            )}
             <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.22em] text-highlight-soft">Congratulations! You won</p>
             <p className="mt-2 font-heading text-4xl leading-tight">{result.label}</p>
             <p className="mt-2 text-sm text-charcoal-foreground/80">{points ? 'added to your Rewards wallet' : gift ? 'delivered free to your home' : 'on your next order'}</p>

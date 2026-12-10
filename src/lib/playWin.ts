@@ -47,6 +47,27 @@ interface PlayWinSettings {
   prizes: PlayPrize[];
   /** Weight of "better luck next time". */
   noWinWeight: number;
+  /**
+   * Slot machine (client ask 2026-12-10): it gives only products, never points
+   * or codes. Three of the same product in a row wins that product, shipped free.
+   * Percent of slot games that win (0-50, one decimal).
+   */
+  slotWinPercent: number;
+  /** Products at or above this price (rupees) are the rare ones. */
+  slotCostlyAbove: number;
+  /** Percent of slot wins that may be a rare product (0-100, one decimal). */
+  slotCostlyPercent: number;
+  /** Days the winner has to claim a won product. */
+  slotClaimDays: number;
+}
+
+/** A product the slot machine can land on (from the storefront catalog). */
+interface SlotProduct {
+  id: string;
+  name: string;
+  /** Selling price in rupees. */
+  price: number;
+  image: string;
 }
 
 const PLAY_GAMES: PlayGame[] = ['wheel', 'slot', 'scratch'];
@@ -66,12 +87,20 @@ const DEFAULT_PLAY_SETTINGS: PlayWinSettings = {
     { label: '₹100 GIFT', type: 'flat', value: 100, minOrder: 999, maxDiscount: 0, validDays: 30, weight: 8 },
   ],
   noWinWeight: 20,
+  slotWinPercent: 3,
+  slotCostlyAbove: 1500,
+  slotCostlyPercent: 1,
+  slotClaimDays: 15,
 };
 
 function normalisePlaySettings(raw: Partial<PlayWinSettings> | null | undefined): PlayWinSettings {
   const whole = (v: unknown, fallback: number, min: number, max: number) => {
     const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
     return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
+  };
+  const tenth = (v: unknown, fallback: number, min: number, max: number) => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n * 10) / 10)) : fallback;
   };
   const d = DEFAULT_PLAY_SETTINGS;
   const rows: unknown[] = Array.isArray(raw?.prizes) ? (raw!.prizes as unknown[]) : d.prizes;
@@ -107,6 +136,10 @@ function normalisePlaySettings(raw: Partial<PlayWinSettings> | null | undefined)
     games,
     prizes,
     noWinWeight: whole(raw?.noWinWeight, d.noWinWeight, 0, 1_000),
+    slotWinPercent: tenth(raw?.slotWinPercent, d.slotWinPercent, 0, 50),
+    slotCostlyAbove: whole(raw?.slotCostlyAbove, d.slotCostlyAbove, 0, 10_000_000),
+    slotCostlyPercent: tenth(raw?.slotCostlyPercent, d.slotCostlyPercent, 0, 100),
+    slotClaimDays: whole(raw?.slotClaimDays, d.slotClaimDays, 1, 365),
   };
 }
 
@@ -126,6 +159,35 @@ function drawPlayPrize(s: PlayWinSettings, roll: number): number {
     r -= s.prizes[i].weight;
   }
   return -1;
+}
+
+/**
+ * The product a slot game wins, as an index into `products`, or -1 for no win.
+ * `roll(n)` returns a whole number in [0, n). First a win roll (per thousand),
+ * then whether this win may be a rare product (price at or above
+ * slotCostlyAbove), then which product. Only products that are in stock and
+ * have a photo should be passed in. No ordinary product: no win.
+ */
+function drawSlotProduct(s: PlayWinSettings, products: SlotProduct[], roll: (n: number) => number): number {
+  if (!products.length) return -1;
+  if (!(Math.floor(roll(1000)) < Math.round(s.slotWinPercent * 10))) return -1;
+  const costly = Math.floor(roll(1000)) < Math.round(s.slotCostlyPercent * 10);
+  const pool: number[] = [];
+  products.forEach((p, i) => {
+    if ((p.price >= s.slotCostlyAbove) === costly) pool.push(i);
+  });
+  if (!pool.length) {
+    if (!costly) return -1;
+    products.forEach((p, i) => p.price < s.slotCostlyAbove && pool.push(i));
+    if (!pool.length) return -1;
+  }
+  const k = Math.floor(roll(pool.length));
+  return k >= 0 && k < pool.length ? pool[k] : -1;
+}
+
+/** "Claim it within N days…" for a product won on the slot machine. */
+function slotPrizeTerms(s: PlayWinSettings): string {
+  return `Claim it within ${s.slotClaimDays} day${s.slotClaimDays === 1 ? '' : 's'}: tell us where to send it, and we deliver it free.`;
 }
 
 /** "10% OFF", "₹100 OFF", "20 POINTS", or the admin's own label. */
@@ -247,6 +309,9 @@ interface PlayResult {
   couponCode: string;
   expiresAtMs: number;
   playedAtMs: number;
+  /** Slot machine wins: the product won and its photo ('' otherwise). */
+  productId?: string;
+  productImage?: string;
 }
 
 /** What a wheel shows: the prizes with a non-zero chance, then "Try again" when it can come up. */
@@ -267,7 +332,7 @@ function wheelStopIndex(segs: { prizeIndex: number }[], prizeIndex: number, pick
   return hits[Math.abs(Math.floor(pick)) % hits.length];
 }
 
-export type { PlayGame, PlayPrize, PlayWinSettings, PlayResult, PlayGiftAddress, PlayGiftStatus };
+export type { PlayGame, PlayPrize, PlayWinSettings, SlotProduct, PlayResult, PlayGiftAddress, PlayGiftStatus };
 export {
   PLAY_GAMES,
   PLAY_MAX_PRIZES,
@@ -275,6 +340,8 @@ export {
   normalisePlaySettings,
   playTotalWeight,
   drawPlayPrize,
+  drawSlotProduct,
+  slotPrizeTerms,
   playPrizeLabel,
   playPrizeTerms,
   playChanceOpen,

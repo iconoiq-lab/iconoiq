@@ -28,7 +28,10 @@ const G = (t: number) => ({ type: 'gold' as const, decidedAtMs: t });
 test('settings: defaults, clamping, off unless exactly true', () => {
   assert.deepEqual(normaliseCoinSettings(null), { enabled: false, minOrder: 3500, goldEvery: 4 });
   assert.equal(normaliseCoinSettings({ enabled: 'yes' as unknown as boolean }).enabled, false);
-  assert.deepEqual(normaliseCoinSettings({ enabled: true, minOrder: -5, goldEvery: 0 }), { enabled: true, minOrder: 0, goldEvery: 1 });
+  assert.deepEqual(normaliseCoinSettings({ enabled: true, minOrder: -5, goldEvery: -2 }), { enabled: true, minOrder: 0, goldEvery: 0 });
+  // 0 = never gold (client ask 2026-12-10): every coin stays silver.
+  assert.equal(coinTypeFor(1, normaliseCoinSettings({ goldEvery: 0 })), 'silver');
+  assert.equal(coinTypeFor(99, normaliseCoinSettings({ goldEvery: 0 })), 'silver');
   assert.equal(normaliseCoinSettings({ minOrder: '4000' as unknown as number }).minOrder, 4000);
   assert.equal(normaliseCoinSettings({ goldEvery: Number.NaN }).goldEvery, 4);
 });

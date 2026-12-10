@@ -78,7 +78,11 @@ const DetailedCard = ({ product, actions, priority = false }: CardBodyProps) => 
           preset="card"
           priority={priority}
         />
-        {product.isNew && <span className="tag-dark pointer-events-none absolute left-2 top-2">New</span>}
+        {soldOut ? (
+          <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-foreground/85 px-2 py-0.5 text-[11px] font-semibold text-background">Out of stock</span>
+        ) : (
+          product.isNew && <span className="tag-dark pointer-events-none absolute left-2 top-2">New</span>
+        )}
         <WishlistToggle
           name={product.title}
           saved={saved}
@@ -187,7 +191,7 @@ const DetailedCard = ({ product, actions, priority = false }: CardBodyProps) => 
               "disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100",
             )}
           >
-            <span className="truncate">{soldOut ? "Sold out" : "Buy now"}</span>
+            <span className="truncate">{soldOut ? "Out of stock" : "Buy now"}</span>
             <span className="sr-only">: {product.title}</span>
           </button>
         </div>

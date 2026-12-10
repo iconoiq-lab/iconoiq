@@ -761,15 +761,11 @@ export const createOrder = async (orderData: OrderFormData): Promise<string> => 
         transaction.update(productRef, {
           'inventory.stock': nextStock,
           updatedAt: now,
-          // Take a sold-out piece off the storefront in the same write that
-          // sold its last unit. Nothing did this before, so a sold-out product
-          // stayed listed and anyone who reached checkout with it was turned
-          // away there. `inactiveReason` records that a rule hid it, so a
-          // restock brings it back - an item the owner switched off by hand
-          // has no reason set and is never switched back on automatically.
-          ...(soldOut && productData?.flags?.isActive !== false
-            ? { 'flags.isActive': false, inactiveReason: 'outOfStock', outOfStockAt: now }
-            : {}),
+          // A sold-out piece stays on the storefront with an "Out of stock"
+          // label (client ask 2026-12-10: some items take months to come back,
+          // and people should still see the shop carries them). The cards and
+          // the product page block buying at 0; checkout re-checks stock.
+          ...(soldOut ? { outOfStockAt: now } : {}),
         });
         if (soldOut && productData?.flags?.isActive !== false) {
           soldOutNow.push({ productId: item.productId, productName: item.name });
@@ -802,8 +798,8 @@ export const createOrder = async (orderData: OrderFormData): Promise<string> => 
       void notifyOrder({
         orderId: docRef.id,
         audience: 'admins',
-        title: 'Sold out - hidden from the store',
-        body: `${p.productName} sold its last unit and is now hidden. Restock it in Products to put it back on sale.`,
+        title: 'Sold out',
+        body: `${p.productName} sold its last unit. It shows as "Out of stock" until you restock it in Products.`,
         url: `/admin/products/${p.productId}`,
         data: { type: 'product-sold-out', productId: p.productId },
       });

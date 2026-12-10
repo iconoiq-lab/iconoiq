@@ -112,8 +112,8 @@ export function CoinGiftSettingsTab() {
     }
   };
 
-  const openPreview = (seq: number) =>
-    setPreview({ type: coinTypeFor(seq, clean), seq, status: 'active', revealed: false });
+  const openPreview = (seq: number, type = coinTypeFor(seq, clean)) =>
+    setPreview({ type, seq, status: 'active', revealed: false });
 
   const pattern = Array.from({ length: Math.min(clean.goldEvery, 8) }, (_, i) => coinTypeFor(i + 1, clean));
 
@@ -154,15 +154,22 @@ export function CoinGiftSettingsTab() {
             id="coin-gold"
             type="number"
             inputMode="numeric"
-            min={1}
+            min={0}
             value={form.goldEvery}
             onChange={(e) => set({ goldEvery: Number(e.target.value) })}
             className="mt-1.5 tabular-nums"
             aria-describedby="coin-gold-hint"
           />
           <p id="coin-gold-hint" className="mt-1.5 text-xs text-muted-foreground">
-            Counted per customer, only orders that earned a coin. {clean.goldEvery}: {pattern.map((t) => (t === 'gold' ? 'gold' : 'silver')).join(', ')}
-            {clean.goldEvery > 8 ? ', ...' : ''}.
+            {clean.goldEvery === 0 ? (
+              <>0 = no gold coins: every coin order gets silver.</>
+            ) : (
+              <>
+                Counted per customer, only orders that earned a coin. 0 = no gold. {clean.goldEvery}:{' '}
+                {pattern.map((t) => (t === 'gold' ? 'gold' : 'silver')).join(', ')}
+                {clean.goldEvery > 8 ? ', ...' : ''}.
+              </>
+            )}
           </p>
         </div>
       </div>
@@ -170,7 +177,7 @@ export function CoinGiftSettingsTab() {
       <Notice tone="info" icon={Info} title="How coins work">
         <p>
           When a customer pays for an order with products worth {formatINR(clean.minOrder)} or more, the order gets a coin
-          card: silver, and gold on every {clean.goldEvery === 1 ? 'order' : `${clean.goldEvery}th coin order`}. Coupons do not
+          card: {clean.goldEvery === 0 ? 'silver only (gold is switched off)' : <>silver, and gold on every {clean.goldEvery === 1 ? 'order' : `${clean.goldEvery}th coin order`}</>}. Coupons do not
           change it. The customer scratches the card on screen after paying. The order page in Admin says which card to pack.
           If an order is cancelled or returned, its coin is cancelled and stops counting toward gold. Dealer orders get none.
         </p>
@@ -181,7 +188,7 @@ export function CoinGiftSettingsTab() {
           <Button variant="outline" onClick={() => openPreview(1)}>
             <Eye aria-hidden="true" /> Preview silver
           </Button>
-          <Button variant="outline" onClick={() => openPreview(clean.goldEvery)}>
+          <Button variant="outline" onClick={() => openPreview(Math.max(1, clean.goldEvery), 'gold')}>
             <Eye aria-hidden="true" /> Preview gold
           </Button>
         </div>

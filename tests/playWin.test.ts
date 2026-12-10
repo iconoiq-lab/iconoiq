@@ -4,6 +4,7 @@ import {
   DEFAULT_PLAY_SETTINGS,
   checkGiftAddress,
   drawPlayPrize,
+  drawSlotProduct,
   freePlayIds,
   normalisePlaySettings,
   playChanceOpen,
@@ -124,4 +125,34 @@ test('checkGiftAddress: cleans the phone, needs a real PIN and the key lines', (
   assert.equal(checkGiftAddress({ ...good, line1: 'ab' }).ok, false);
   assert.equal(checkGiftAddress({ ...good, city: '' }).ok, false);
   assert.equal(checkGiftAddress(null).ok, false);
+});
+
+test('slot: defaults give a product 3% of the time, costly (₹1500+) only 1% of wins', () => {
+  const s = normalisePlaySettings(null);
+  assert.equal(s.slotWinPercent, 3);
+  assert.equal(s.slotCostlyAbove, 1500);
+  assert.equal(s.slotCostlyPercent, 1);
+  const items = [
+    { id: 'a', name: 'A', price: 499, image: 'a.jpg' },
+    { id: 'b', name: 'B', price: 2499, image: 'b.jpg' },
+    { id: 'c', name: 'C', price: 899, image: 'c.jpg' },
+  ];
+  const seq = (...v: number[]) => () => v.shift() ?? 0;
+  assert.equal(drawSlotProduct(s, items, seq(30)), -1, 'roll 30/1000 is past 3%: no win');
+  assert.equal(drawSlotProduct(s, items, seq(29, 500, 1)), 2, 'a win, not costly: second cheap product');
+  assert.equal(drawSlotProduct(s, items, seq(0, 9, 0)), 1, 'costly roll under 1%: the ₹2499 product');
+  assert.equal(drawSlotProduct(s, [], seq(0)), -1, 'no products: no win');
+  // Only costly products and a cheap roll: no win, so costly items stay rare.
+  assert.equal(drawSlotProduct(s, [items[1]], seq(0, 500, 0)), -1);
+  // Costly roll but no costly products: a cheap one instead.
+  assert.equal(drawSlotProduct(s, [items[0]], seq(0, 0, 0)), 0);
+});
+
+test('slot: settings are clamped and 0% never wins', () => {
+  const s = normalisePlaySettings({ slotWinPercent: 90, slotCostlyPercent: -5, slotClaimDays: 0 });
+  assert.equal(s.slotWinPercent, 50);
+  assert.equal(s.slotCostlyPercent, 0);
+  assert.ok(s.slotClaimDays >= 1);
+  const none = normalisePlaySettings({ slotWinPercent: 0 });
+  assert.equal(drawSlotProduct(none, [{ id: 'a', name: 'A', price: 10, image: 'a' }], () => 0), -1);
 });

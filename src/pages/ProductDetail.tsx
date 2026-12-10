@@ -382,7 +382,7 @@ const ProductDetail = () => {
   const handleAddToCart = async () => {
     if (!product) return;
     if (isUnavailable(product)) {
-      toast({ title: 'Sold out', description: `${product.title} is not available right now.`, variant: 'destructive' });
+      toast({ title: 'Out of stock', description: `${product.title} is not available right now.`, variant: 'destructive' });
       return;
     }
 
@@ -424,7 +424,7 @@ const ProductDetail = () => {
   const handleBuyNow = async () => {
     if (!product) return;
     if (isUnavailable(product)) {
-      toast({ title: 'Sold out', description: `${product.title} is not available right now.`, variant: 'destructive' });
+      toast({ title: 'Out of stock', description: `${product.title} is not available right now.`, variant: 'destructive' });
       return;
     }
 
@@ -1374,7 +1374,7 @@ const ProductDetail = () => {
 
                   {isUnavailable(product) ? (
                     <div className="flex-1 min-w-[160px] rounded-control border border-foreground/15 bg-foreground/[0.04] text-foreground/70 px-6 py-3.5 text-center text-sm font-semibold">
-                      Sold out · Ask us about similar products below
+                      Out of stock · Ask us when it will be back
                     </div>
                   ) : (<>
                   {/* Add to Cart Button */}
@@ -1539,7 +1539,7 @@ const ProductDetail = () => {
         <div className="md:hidden fixed bottom-0 left-0 right-0 z-sticky border-t border-foreground/[0.08] bg-background/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
           {isUnavailable(product) ? (
             <div className="rounded-control border border-foreground/15 bg-foreground/[0.04] text-foreground/70 py-3.5 text-center text-sm font-semibold">
-              Sold out
+              Out of stock
             </div>
           ) : (
           <div className="flex gap-3">

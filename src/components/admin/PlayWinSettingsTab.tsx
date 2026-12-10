@@ -31,7 +31,7 @@ type Form = Omit<PlayWinSettings, 'prizes'> & { rows: Row[] };
 
 const GAME_NAMES: Record<PlayGame, { name: string; hint: string }> = {
   wheel: { name: 'Spin the wheel', hint: 'A prize wheel with the offers on it' },
-  slot: { name: 'Lucky Temple slot', hint: 'Three temples in a row wins' },
+  slot: { name: 'Lucky slots', hint: 'Three of the same product wins it' },
   scratch: { name: 'Scratch card', hint: 'Scratch off the foil to see the prize' },
 };
 
@@ -246,7 +246,7 @@ export function PlayWinSettingsTab() {
       </div>
 
       <h3 className="mb-1 text-sm font-semibold text-foreground">Games</h3>
-      <p className="mb-3 text-xs text-muted-foreground">The customer picks one. All games draw from the same prizes below.</p>
+      <p className="mb-3 text-xs text-muted-foreground">The customer picks one. The wheel and scratch card draw from the prizes below; the slot machine gives a product.</p>
       <ul className="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
         {PLAY_GAMES.map((g) => (
           <li key={g} className="flex items-center justify-between gap-3 rounded-card border border-border px-3 py-2.5">
@@ -266,6 +266,21 @@ export function PlayWinSettingsTab() {
         <Notice tone="warning" className="mb-2">
           Turn on at least one game, otherwise customers have nothing to play.
         </Notice>
+      )}
+
+      {form.games.slot && (
+        <>
+          <h3 className="mb-1 mt-6 text-sm font-semibold text-foreground">Slot machine: product prizes</h3>
+          <p className="mb-3 text-xs text-muted-foreground">
+            The reels show your in-stock products. Three of the same product wins it; the winner claims it with an address and you approve it under Gift claims below.
+          </p>
+          <div className="mb-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <NumField id="pw-slot-win" label="Win chance (%)" value={form.slotWinPercent} onChange={(n) => set({ slotWinPercent: n })} hint="Of all slot games." />
+            <NumField id="pw-slot-above" label="Costly from (₹)" value={form.slotCostlyAbove} onChange={(n) => set({ slotCostlyAbove: n })} />
+            <NumField id="pw-slot-rare" label="Costly win (%)" value={form.slotCostlyPercent} onChange={(n) => set({ slotCostlyPercent: n })} hint="Of slot wins." />
+            <NumField id="pw-slot-days" label="Days to claim" value={form.slotClaimDays} min={1} onChange={(n) => set({ slotClaimDays: n })} />
+          </div>
+        </>
       )}
 
       <h3 className="mb-1 mt-6 text-sm font-semibold text-foreground">Prizes</h3>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CalendarClock, Copy, Dices, Gift, LogIn, PartyPopper, RotateCw, Sparkles, Ticket, Wallet } from 'lucide-react';
+import { ArrowLeft, CalendarClock, Copy, Dices, Gift, LogIn, PartyPopper, RotateCw, Share2, Sparkles, Ticket, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
@@ -41,6 +41,7 @@ import { ScratchGame } from '@/components/play/ScratchGame';
 import { GIFT_STEP, PrizeCard } from '@/components/play/PrizeCard';
 import { GiftClaimDialog } from '@/components/play/GiftClaimDialog';
 import { Button } from '@/components/ui/button';
+import { BRAND } from '@/config/brand';
 
 const GAME_NAMES: Record<PlayGame, { label: string; short: string; icon: typeof Dices }> = {
   wheel: { label: 'Spin the wheel', short: 'Wheel', icon: RotateCw },
@@ -64,6 +65,21 @@ interface Chance {
   title: string;
   /** Scratch card corner and the result's order number. */
   tag: string;
+}
+
+/** Share the games page; the link previews with the Play & Win picture (client ask 2026-12-10). */
+async function sharePlay() {
+  const url = `${window.location.origin}/play`;
+  const text = `Play free games at ${BRAND.name} and win products, gift cards and discounts!`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: `${BRAND.name} Play & Win`, text, url });
+      return;
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return;
+    }
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, '_blank', 'noopener');
 }
 
 const newNonce = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -108,8 +124,14 @@ function MyPrizes({ results }: { results: PlayResult[] }) {
           const expired = !points && r.expiresAtMs > 0 && r.expiresAtMs < now && !(gift && step !== 'unclaimed');
           return (
             <li key={r.orderId} className={cn('flex items-center gap-4 px-4 py-4 sm:px-5', expired && 'opacity-60')}>
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-highlight-soft/25 text-primary">
-                {points ? <Wallet aria-hidden="true" className="size-5" /> : <Gift aria-hidden="true" className="size-5" />}
+              <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-highlight-soft/25 text-primary">
+                {r.productImage ? (
+                  <img src={mediaPreviewUrl(r.productImage) || r.productImage} alt="" className="size-11 rounded-full object-cover" />
+                ) : points ? (
+                  <Wallet aria-hidden="true" className="size-5" />
+                ) : (
+                  <Gift aria-hidden="true" className="size-5" />
+                )}
               </span>
               <div className="min-w-0 flex-1">
                 <p className="font-semibold text-foreground">{r.label}</p>
@@ -233,10 +255,12 @@ const PlayWin = () => {
     getActiveProducts()
       .then((list) => {
         const pics = list
+          .filter((p) => (p.inventory?.stock ?? 0) > 0)
           .map((p) => p.media?.thumbnail || p.media?.images?.[0])
           .filter((u): u is string => !!u)
           .map((u) => mediaPreviewUrl(u) || u)
-          .slice(0, 5);
+          .sort(() => Math.random() - 0.5)
+          .slice(0, 6);
         if (live) setSlotPictures(pics);
       })
       .catch(() => {});
@@ -452,11 +476,16 @@ const PlayWin = () => {
           <h1 className="mt-2 font-heading text-4xl leading-tight text-foreground sm:text-5xl">Play &amp; Win</h1>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-muted-foreground sm:text-base">
             {freePerDay > 0
-              ? `Play ${freePerDay} free game${freePerDay === 1 ? '' : 's'} every day, plus a bonus game with every paid order. Win points, gift cards and discounts.`
+              ? `Play ${freePerDay} free game${freePerDay === 1 ? '' : 's'} every day, plus a bonus game with every paid order. Win products, points, gift cards and discounts.`
               : 'Every paid order gives you a free game. Win a discount code for your next order.'}
           </p>
         </div>
         {body}
+        <div className="mt-8 flex justify-center">
+          <Button variant="outline" className="rounded-full" onClick={() => void sharePlay()}>
+            <Share2 aria-hidden="true" /> Share with friends
+          </Button>
+        </div>
         {signedIn && results && <MyPrizes results={results} />}
         <HowItWorks freePerDay={freePerDay} />
       </main>

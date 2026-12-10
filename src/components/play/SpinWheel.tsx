@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, RotateCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BRAND } from '@/config/brand';
-import { brandMonogram } from '@/lib/brandMonogram';
 import { wheelStopIndex, type PlayResult } from '@/lib/playWin';
 import { createSpin, prefersReducedMotion } from './spinMotion';
 
@@ -44,7 +43,6 @@ export function SpinWheel({ segments, onPlay, onFinished, disabled }: SpinWheelP
     [],
   );
   useEffect(() => () => spin.cancel(), [spin]);
-  const mono = useMemo(() => brandMonogram(BRAND.name), []);
 
   const go = async () => {
     if (busy || disabled) return;
@@ -129,10 +127,11 @@ export function SpinWheel({ segments, onPlay, onFinished, disabled }: SpinWheelP
             const [x, y] = point(k * 22.5, 96.5).split(' ');
             return <circle key={k} cx={x} cy={y} r="2.1" fill="#fff6dc" className={busy ? (k % 2 ? 'pw-bulb' : 'pw-bulb pw-bulb-alt') : undefined} />;
           })}
-          <circle r="19" fill="#2b150b" stroke="#e3ad4f" strokeWidth="2.5" />
-          <text textAnchor="middle" dominantBaseline="central" fill="#f3c76d" fontSize="12" fontWeight={700} style={{ fontFamily: 'var(--font-heading)' }}>
-            {mono}
-          </text>
+          <circle r="23" fill="#2b150b" stroke="#e3ad4f" strokeWidth="2.5" />
+          {/* The ICONOIQ emblem at the hub (client ask 2026-12-10). */}
+          <image href="/play/emblem.webp" x="-20" y="-20" width="40" height="40" preserveAspectRatio="xMidYMid meet">
+            <title>{BRAND.name}</title>
+          </image>
         </svg>
       </div>
       <Button size="lg" className="mt-6 w-full max-w-xs rounded-full" onClick={() => void go()} disabled={busy || disabled}>

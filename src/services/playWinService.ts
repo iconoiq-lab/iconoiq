@@ -46,6 +46,8 @@ export const toPlayResult = (id: string, d: Record<string, unknown>): PlayResult
   couponCode: String(d.couponCode || ''),
   expiresAtMs: millis(d.expiresAt),
   playedAtMs: millis(d.playedAt),
+  productId: typeof d.productId === 'string' ? d.productId : '',
+  productImage: typeof d.productImage === 'string' ? d.productImage : '',
 });
 
 export interface PlaySettingsLive {
@@ -163,6 +165,9 @@ export interface PlayGiftClaim {
   id: string;
   uid: string;
   label: string;
+  /** Slot machine wins: the product to send. */
+  productId: string;
+  productImage: string;
   orderNumber: string;
   address: PlayGiftAddress;
   status: PlayGiftStatus;
@@ -183,6 +188,8 @@ export const subscribeGiftClaims = (cb: (rows: PlayGiftClaim[]) => void, onError
             id: x.id,
             uid: String(d.uid || ''),
             label: String(d.label || 'Gift'),
+            productId: String(d.productId || ''),
+            productImage: String(d.productImage || ''),
             orderNumber: String(d.orderNumber || ''),
             address: (d.address || {}) as PlayGiftAddress,
             status: GIFT_STATES.includes(d.status) ? d.status : 'claimed',

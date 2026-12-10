@@ -111,7 +111,7 @@ export function getOrderStatus(status: string | null | undefined, order?: OrderS
 
 /**
  * Product availability on admin lists, in the same order admin Products
- * decides it: no stock is 'Sold out' (the shop hides it), otherwise the
+ * decides it: no stock is 'Sold out' (shown as out of stock), otherwise the
  * product's flags.isActive gives 'Live' or 'Hidden'.
  */
 export function getProductStatus(product: { isActive?: boolean; stock?: number | null }): StatusDisplay {
