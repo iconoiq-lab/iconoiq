@@ -34,6 +34,7 @@ import {
   type VerifiedPayment,
 } from '@/services/razorpayService';
 import { useRewards } from '@/hooks/useRewards';
+import { forgetGuruKits, guruOrderFields } from '@/services/guruService';
 import { reconcileOrderRewards } from '@/services/rewardsService';
 import { RewardsRedeemCard, RewardsBillLines } from '@/components/checkout/RewardsRedeemCard';
 import { useToast } from '@/hooks/use-toast';
@@ -1307,6 +1308,8 @@ const MobileCheckout = () => {
           ? { pointsUsed: verifiedPayment.pointsApplied, pointsValue: verifiedPayment.pointsValue }
           : {}),
         ...(verifiedPayment?.cashbackApplied && !dealerApplies ? { cashbackUsed: verifiedPayment.cashbackApplied } : {}),
+        // Course kits chosen in the Guru Portal: which students this order pays for.
+        ...guruOrderFields(user.uid, orderItems),
         status: 'pending',
       };
 
@@ -1341,6 +1344,7 @@ const MobileCheckout = () => {
       setTimeout(() => setShowOrderAnimation(false), 2800);
 
       forgetGiftPrizeCode(pricing.appliedCoupon?.code);
+      forgetGuruKits();
       // Clear the cart AFTER the success flag is set
       clearCart();
     } catch (error) {
@@ -2693,6 +2697,8 @@ const Checkout = () => {
           ? { pointsUsed: verifiedPayment.pointsApplied, pointsValue: verifiedPayment.pointsValue }
           : {}),
         ...(verifiedPayment?.cashbackApplied && !dealerApplies ? { cashbackUsed: verifiedPayment.cashbackApplied } : {}),
+        // Course kits chosen in the Guru Portal: which students this order pays for.
+        ...guruOrderFields(user.uid, orderItems),
         status: 'pending',
       };
 
@@ -2719,6 +2725,7 @@ const Checkout = () => {
       setOrderedItems(dealerApplies ? items.map((it, i) => ({ ...it, price: dealerCart.quote.units[i] })) : [...items]);
 
       forgetGiftPrizeCode(pricing.appliedCoupon?.code);
+      forgetGuruKits();
       // Clear cart
       clearCart();
 

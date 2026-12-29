@@ -11,7 +11,7 @@
  */
 export type FeatureKey =
   | 'deliveryPartners' | 'silverPricing' | 'dealers' | 'rewards' | 'scratchWin' | 'playWin'
-  | 'giftCards' | 'videoCalls' | 'newsletter' | 'whatsappInbox' | 'whatsappOtp' | 'whatsappEnquiry'
+  | 'guruPortal' | 'giftCards' | 'videoCalls' | 'newsletter' | 'whatsappInbox' | 'whatsappOtp' | 'whatsappEnquiry'
   | 'aiImagePrompts' | 'testimonials' | 'videoStories' | 'gallery' | 'manualUpi';
 
 export const FEATURES: Record<FeatureKey, boolean> = {
@@ -21,6 +21,7 @@ export const FEATURES: Record<FeatureKey, boolean> = {
   rewards: true,
   scratchWin: true,
   playWin: true,
+  guruPortal: true,
   giftCards: true,
   videoCalls: true,
   newsletter: true,
@@ -47,6 +48,7 @@ export const FEATURE_INFO: Record<FeatureKey, FeatureInfo> = {
   rewards: { label: 'Rewards and loyalty card', description: 'Points earned on delivered orders, tiers and the member card on the wallet page; points can be redeemed at checkout. Promises of points show only after an admin turns rewards on. The wallet page stays open while gift cards are on.' },
   scratchWin: { label: 'Scratch & Win', description: 'A scratch card after a delivered order, with point prizes.', dependsOn: ['rewards'] },
   playWin: { label: 'Play & Win', description: 'Spin the wheel / slot machine / scratch: free games every day plus a bonus game after each online-paid order. Prizes: reward points, one-use discount or gift-card codes, real gifts claimed with an address. Admin > Commerce settings > Play & Win (starts off).' },
+  guruPortal: { label: 'Guru Portal', description: 'Academy teachers register students on /guru: an admission fee per student is paid first, the course kit fee later through checkout. Admin > Gurus & students lists the students, each teacher\'s purchases and the fee.' },
   giftCards: { label: 'Gift cards', description: 'Gift cards an admin issues to a customer in Admin > Gift cards; the customer sees the balance on the wallet page, which stays open even with rewards off. No customer purchase or checkout redemption yet.' },
   videoCalls: { label: 'Video consultations', description: 'Customers request a video call; /call pages, My video calls, Admin > Video calls.' },
   newsletter: { label: 'Newsletter', description: 'Footer sign-up form and Admin > Newsletter subscriber list.' },

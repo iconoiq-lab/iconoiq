@@ -42,6 +42,14 @@ test('api copy of play-core matches src/lib/playWin.ts', () => {
   );
 });
 
+test('api copy of guru-core matches src/lib/guru.ts', () => {
+  assert.equal(
+    marked('api/notify-order.ts', 'guru-core'),
+    marked('src/lib/guru.ts', 'guru-core'),
+    'api/notify-order.ts has drifted from src/lib/guru.ts',
+  );
+});
+
 test('api copy of dealer-core matches src/lib/dealer.ts', () => {
   assert.equal(
     marked('api/create-order.ts', 'dealer-core'),

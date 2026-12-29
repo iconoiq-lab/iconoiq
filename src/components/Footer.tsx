@@ -31,6 +31,7 @@ import { withSupportContact } from "@/lib/footerContact";
 import { LOGO } from "@/config/logoSize";
 import CompactFooter from "@/components/footer/CompactFooter";
 import { INFORMATION_LINKS } from "@/components/footer/footerLinks";
+import { PORTAL_LINKS } from "@/components/footer/portalLinks";
 import { CopyrightLine, CreditLine } from "@/components/footer/FooterLegal";
 import { SOCIAL_LABELS, resolveFooterHref, socialIconFor } from "@/components/footer/footerShared";
 
@@ -272,7 +273,7 @@ const Footer = () => {
           <div>
             <h2 className="mb-5 text-[11px] font-bold uppercase tracking-[0.22em] text-highlight-soft">Information</h2>
             <ul className="-my-1 space-y-0.5">
-              {INFORMATION_LINKS.map((link) => (
+              {[...PORTAL_LINKS, ...INFORMATION_LINKS].map((link) => (
                 <li key={link.name}>
                   <Link
                     to={link.to}

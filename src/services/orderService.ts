@@ -230,6 +230,10 @@ export interface Order {
   regularSubtotal?: number;
   dealerSavings?: number;
   buyerBusiness?: { name: string; gstin: string };
+  // Guru Portal: the students this order's course kits are for (chosen by the
+  // teacher), and the ones the server marked paid with it.
+  guruStudentIds?: string[];
+  guruKitsLinked?: string[];
   // GST snapshot — same rationale as coupon snapshot above.
   gstRate?: number;
   gstInclusive?: boolean;
@@ -742,10 +746,17 @@ export const createOrder = async (orderData: OrderFormData): Promise<string> => 
         throw new OrderAlreadyExistsError(docRef.id);
       }
 
-      for (const item of groupedItems.values()) {
-        const productRef = doc(db, 'products', item.productId);
-        const productSnap = await transaction.get(productRef);
+      // Every product is read before the first write: Firestore refuses a read
+      // after a write, which sent each order with two different products to
+      // manual review with its stock untouched (found 2026-12-29).
+      const lines = await Promise.all(
+        [...groupedItems.values()].map(async (item) => {
+          const productRef = doc(db, 'products', item.productId);
+          return { item, productRef, productSnap: await transaction.get(productRef) };
+        }),
+      );
 
+      for (const { item, productRef, productSnap } of lines) {
         if (!productSnap.exists()) {
           throw new Error(`${item.name} is currently unavailable.`);
         }

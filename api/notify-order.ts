@@ -5,6 +5,7 @@
  *            (also { action: 'reconcile-rewards', orderId } - see reconcileRewards,
  *             { action: 'release-holds', razorpayOrderId? } - see releaseHolds,
  *             and { action: 'scratch-card', orderId } - see scratchCard;
+ *             { action: 'guru', op, ... } - see guruPortal;
  *             they live here because the Hobby plan allows only 12 functions)
  * Auth:      Authorization: Bearer <Firebase ID token>
  * Body:
@@ -33,7 +34,7 @@
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import admin from 'firebase-admin';
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 
 function initAdmin() {
   if (admin.apps.length) return admin.app();
@@ -1173,6 +1174,21 @@ interface RazorpayOrder {
   notes?: Record<string, string>;
 }
 
+/** A new Razorpay order (the Guru Portal admission fee; shop orders are made by api/create-order.ts). */
+async function razorpayCreateOrder(amountPaise: number, receipt: string, notes: Record<string, string>): Promise<RazorpayOrder> {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) throw new Error('Razorpay keys are not configured');
+  const resp = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: { Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt, notes }),
+    signal: AbortSignal.timeout(RAZORPAY_TIMEOUT_MS),
+  });
+  if (!resp.ok) throw new Error(`Razorpay order failed (HTTP ${resp.status})`);
+  return (await resp.json()) as RazorpayOrder;
+}
+
 /**
  * Where a Razorpay order's money stands:
  *   paid     captured (or authorized, awaiting capture)
@@ -1193,6 +1209,8 @@ async function paymentState(rzpOrderId: string): Promise<{ state: 'paid' | 'wait
 
 interface PaymentRecord {
   uid: string;
+  /** SHA-256 of the cart it paid for (cartKey). */
+  cartHash?: string;
   amountPaise: number;
   base: number;
   points: number;
@@ -1591,6 +1609,9 @@ export async function reconcileRewards(
     if (order.partnerCode !== payment.partnerCode) orderUpdate.partnerCode = payment.partnerCode;
     if (order.partnerFamily !== (payment.partnerFamily === true)) orderUpdate.partnerFamily = payment.partnerFamily === true;
   }
+
+  // 4e. Guru Portal: the students whose course kit this order paid for.
+  changed.push(...(await linkGuruKits(db, orderId, order, payment, now)));
 
   // 5. What the order pages show. Written only when something differs.
   if (order.paymentStatus === 'pending') {
@@ -2841,6 +2862,386 @@ export async function reviewUpiPayment(
   });
 }
 
+// ── Guru Portal rules ─────────────────────────────────────────────────────────
+// The block below is a verbatim copy of src/lib/guru.ts.
+// >>> guru-core
+/** Rupees per student, until the shop saves its own amount (siteSettings/guruPortal). */
+const GURU_ADMISSION_FEE = 190;
+
+interface GuruStudentDetails {
+  name: string;
+  age: number;
+  parentPhone: string;
+  parentEmail: string;
+  guruName: string;
+  productId: string;
+}
+
+interface GuruProfileDetails {
+  name: string;
+  academy: string;
+  phone: string;
+  city: string;
+  partnerCode: string;
+}
+
+/** The admission fee in whole rupees: 1 to 10,000, else the default. */
+const guruAdmissionFee = (saved: unknown): number => {
+  const n = Math.round(Number(saved));
+  return Number.isFinite(n) && n >= 1 && n <= 10000 ? n : GURU_ADMISSION_FEE;
+};
+
+const guruText = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** A 10-digit Indian mobile number, without +91 / 0 and spaces; '' when it is not one. */
+const guruPhone = (v: unknown): string => {
+  const d = String(v ?? '').replace(/[\s()-]/g, '').replace(/^(\+?91|0)(?=[6-9]\d{9}$)/, '');
+  return /^[6-9]\d{9}$/.test(d) ? d : '';
+};
+
+const guruEmail = (v: unknown): string => {
+  const e = String(v ?? '').trim().toLowerCase();
+  return e.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(e) ? e : '';
+};
+
+type GuruErrors<T> = Partial<Record<keyof T, string>>;
+
+/** The registration form, cleaned; `errors` says which field to correct. */
+const checkGuruStudent = (raw: Record<string, unknown>): { value: GuruStudentDetails; errors: GuruErrors<GuruStudentDetails> } => {
+  const age = Number(String(raw.age ?? '').trim() || NaN);
+  const value: GuruStudentDetails = {
+    name: guruText(raw.name, 60),
+    age,
+    parentPhone: guruPhone(raw.parentPhone),
+    parentEmail: guruEmail(raw.parentEmail),
+    guruName: guruText(raw.guruName, 60),
+    productId: String(raw.productId ?? '').trim(),
+  };
+  const errors: GuruErrors<GuruStudentDetails> = {};
+  if (value.name.length < 2) errors.name = "Enter the student's name.";
+  if (!Number.isInteger(age) || age < 2 || age > 99) errors.age = 'Enter the age in years (2 to 99).';
+  if (!value.parentPhone) errors.parentPhone = 'Enter a 10-digit mobile number.';
+  if (!value.parentEmail) errors.parentEmail = 'Enter a valid email address.';
+  if (value.guruName.length < 2) errors.guruName = 'Enter the Guru name.';
+  if (!/^[\w-]{1,128}$/.test(value.productId)) errors.productId = 'Choose the course kit.';
+  return { value, errors };
+};
+
+/** The teacher's own details. The partner code is optional here; whether it exists is checked by the server. */
+const checkGuruProfile = (raw: Record<string, unknown>): { value: GuruProfileDetails; errors: GuruErrors<GuruProfileDetails> } => {
+  const value: GuruProfileDetails = {
+    name: guruText(raw.name, 60),
+    academy: guruText(raw.academy, 80),
+    phone: guruPhone(raw.phone),
+    city: guruText(raw.city, 60),
+    partnerCode: String(raw.partnerCode ?? '').replace(/\s+/g, '').toUpperCase(),
+  };
+  const errors: GuruErrors<GuruProfileDetails> = {};
+  if (value.name.length < 2) errors.name = 'Enter your name.';
+  if (value.academy.length < 2) errors.academy = 'Enter the academy name.';
+  if (!value.phone) errors.phone = 'Enter a 10-digit mobile number.';
+  if (value.city.length < 2) errors.city = 'Enter the city.';
+  if (value.partnerCode && !/^[A-Z0-9]{4,16}$/.test(value.partnerCode)) errors.partnerCode = 'Check the code: 4 to 16 letters and numbers.';
+  return { value, errors };
+};
+
+/** Same child in the same course: registering it again would charge the fee twice. */
+const guruStudentKey = (s: { name?: unknown; parentPhone?: unknown; productId?: unknown }): string =>
+  [guruText(s.name, 60).toLowerCase(), guruPhone(s.parentPhone), String(s.productId ?? '')].join('|');
+
+interface GuruKitStudent {
+  id: string;
+  productId: string;
+  kitStatus: string;
+  kitOrderId?: string | null;
+  createdAtMs: number;
+}
+
+/**
+ * Which students a paid order's kits belong to: at most the quantity bought of
+ * each kit. `chosen` = the students ticked in the portal; without them (kits
+ * bought straight from the shop) the longest-waiting students registered
+ * before the order. Students this order already covers count toward the
+ * quantity, so running it again adds nobody.
+ */
+const planGuruKits = (
+  students: GuruKitStudent[],
+  items: Array<{ productId?: unknown; quantity?: unknown }>,
+  orderId: string,
+  chosen: string[] | null,
+  orderedAtMs: number,
+): string[] => {
+  const left = new Map<string, number>();
+  for (const it of items || []) {
+    const id = String(it?.productId || '');
+    const qty = Math.max(0, Math.floor(Number(it?.quantity) || 0));
+    if (id) left.set(id, (left.get(id) || 0) + qty);
+  }
+  for (const s of students) {
+    if (s.kitStatus === 'paid' && s.kitOrderId === orderId) left.set(s.productId, (left.get(s.productId) || 0) - 1);
+  }
+  const waiting = students.filter((s) => s.kitStatus === 'pending');
+  const candidates = chosen
+    ? waiting.filter((s) => chosen.includes(s.id))
+    : waiting.filter((s) => s.createdAtMs <= orderedAtMs);
+  const out: string[] = [];
+  for (const s of candidates.sort((a, b) => a.createdAtMs - b.createdAtMs)) {
+    const n = left.get(s.productId) || 0;
+    if (n <= 0) continue;
+    left.set(s.productId, n - 1);
+    out.push(s.id);
+  }
+  return out;
+};
+// <<< guru-core
+
+type GuruKitRow = GuruKitStudent & { data: Record<string, any> };
+
+const guruKitRow = (d: { id: string; data(): any }): GuruKitRow => {
+  const s = d.data() || {};
+  return { id: d.id, productId: String(s.productId || ''), kitStatus: String(s.kitStatus || ''), kitOrderId: s.kitOrderId || null, createdAtMs: millis(s.createdAt), data: s };
+};
+
+/**
+ * Course kit fees: an order paid by a Guru Portal teacher marks the students it
+ * was bought for as kit-paid (see planGuruKits); when the order is cancelled,
+ * returned or refunded they go back to pending. The payment must be verified,
+ * belong to the same person and match the cart it paid for. The order keeps the
+ * students in guruKitsLinked, so a reopened order covers the same ones and a
+ * student registered later is never covered by an old order. Exported for tests.
+ */
+export async function linkGuruKits(
+  db: admin.firestore.Firestore,
+  orderId: string,
+  order: Record<string, any>,
+  payment: { uid: string; cartHash?: string },
+  now: admin.firestore.Timestamp,
+): Promise<string[]> {
+  const uid = String(order.userId || '');
+  if (!uid || payment.uid !== uid) return [];
+  const linked: string[] | null = Array.isArray(order.guruKitsLinked) ? order.guruKitsLinked.map(String) : null;
+  // Nothing was bought for a student and that is already settled.
+  if (linked && linked.length === 0) return [];
+  if (!linked && !(await db.collection('gurus').doc(uid).get()).exists) return [];
+
+  const items = Array.isArray(order.items) ? order.items : [];
+  if (!payment.cartHash || createHash('sha256').update(cartKey(items)).digest('hex') !== payment.cartHash) return [];
+  const picked = Array.isArray(order.guruStudentIds) ? order.guruStudentIds.map(String).slice(0, 500) : [];
+  const chosen = linked || (picked.length ? picked : null);
+  const orderRef = db.collection('orders').doc(orderId);
+  const studentsQuery = db.collection('guruStudents').where('uid', '==', uid);
+
+  return db.runTransaction(async (tx) => {
+    const live = (await tx.get(orderRef)).data();
+    if (!live) return [];
+    const rows = (await tx.get(studentsQuery)).docs.map(guruKitRow).filter((r) => r.data.status === 'active');
+    if (ENDED_STATUSES.includes(String(live.status || ''))) {
+      const back = rows.filter((r) => r.kitStatus === 'paid' && r.kitOrderId === orderId);
+      for (const r of back) {
+        tx.update(db.collection('guruStudents').doc(r.id), { kitStatus: 'pending', kitOrderId: null, kitPaidAt: null, updatedAt: now });
+      }
+      return back.map((r) => `guru:${r.id}:pending`);
+    }
+    const ids = planGuruKits(rows, items, orderId, chosen, millis(live.createdAt) || now.toMillis());
+    for (const id of ids) {
+      tx.update(db.collection('guruStudents').doc(id), { kitStatus: 'paid', kitOrderId: orderId, kitPaidAt: now, updatedAt: now });
+    }
+    if (!Array.isArray(live.guruKitsLinked)) tx.update(orderRef, { guruKitsLinked: ids });
+    return ids.map((id) => `guru:${id}:paid`);
+  });
+}
+
+type GuruReply = { status: number; body: Record<string, unknown> };
+const guruFail = (status: number, error: string, extra: Record<string, unknown> = {}): GuruReply => ({ status, body: { error, ...extra } });
+
+/** The kit a student joins: a listed product. Its name is copied from the product, never from the browser. */
+async function guruKit(db: admin.firestore.Firestore, productId: string): Promise<{ productId: string; productName: string } | null> {
+  const p = (await db.collection('products').doc(productId).get()).data();
+  if (!p || p.flags?.isActive !== true) return null;
+  return { productId, productName: String(p.name || 'Course kit').trim().slice(0, 160) };
+}
+
+/** Writes the student of a paid admission once; a repeat finds it already there. */
+async function admitGuruStudent(db: admin.firestore.Firestore, rzp: string, draft: Record<string, any>, now: admin.firestore.Timestamp): Promise<void> {
+  await createOnce(db.collection('guruStudents').doc(rzp), {
+    ...draft.student,
+    uid: draft.uid,
+    status: 'active',
+    admissionFee: draft.fee,
+    admissionOrderId: rzp,
+    admissionPaidAt: now,
+    kitStatus: 'pending',
+    kitOrderId: null,
+    kitPaidAt: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await db.collection('guruAdmissions').doc(rzp).update({ status: 'done', doneAt: now });
+}
+
+/** Asks Razorpay about one started admission and admits the student when the fee is paid in full. */
+async function settleGuruDraft(
+  db: admin.firestore.Firestore,
+  rzp: string,
+  draft: Record<string, any>,
+  now: admin.firestore.Timestamp,
+): Promise<'paid' | 'waiting' | 'unpaid'> {
+  if (draft.status === 'done') return 'paid';
+  const { state, order } = await paymentState(rzp);
+  if (state !== 'paid') return state;
+  if (Number(order.amount) !== whole(draft.fee) * 100) throw new Error(`admission ${rzp}: amount differs`);
+  await admitGuruStudent(db, rzp, draft, now);
+  return 'paid';
+}
+
+/** An admission nobody paid is no longer asked about after this. */
+const GURU_DRAFT_MS = 3 * 24 * 60 * 60_000;
+
+/**
+ * The Guru Portal (/guru), body.op:
+ *   profile    save the teacher's own details (gurus/<uid>)
+ *   admission  check a student and start the admission fee payment. The student
+ *              waits in guruAdmissions/<razorpay order id>, readable by nobody
+ *   confirm    after the payment: Razorpay is asked, then guruStudents/<id> is
+ *              created. This is the only way a student is ever added
+ *   sync       on opening the portal: finish payments whose window was closed
+ *              too early, and link paid kit orders that were missed
+ *   edit       correct a student; the course kit only while its fee is pending
+ *   remove     admins: take a student off the lists (kit fee not paid)
+ * The fee's Razorpay order carries no rw_uid note, so it can never become a
+ * payments/ record or mark a shop order paid. Exported for tests.
+ */
+export async function guruPortal(
+  db: admin.firestore.Firestore,
+  uid: string,
+  isAdmin: boolean,
+  body: Record<string, any>,
+  now: admin.firestore.Timestamp,
+): Promise<GuruReply> {
+  const input = (body.input && typeof body.input === 'object' ? body.input : {}) as Record<string, unknown>;
+  const id = String(body.id || '');
+  const guruRef = db.collection('gurus').doc(uid);
+
+  if (body.op === 'profile') {
+    const { value, errors } = checkGuruProfile(input);
+    if (Object.keys(errors).length) return guruFail(400, 'Please correct the marked fields.', { errors });
+    if (value.partnerCode) {
+      const link = (await db.collection('partnerCodes').doc(value.partnerCode).get()).data();
+      if (!link?.uid || link.active === false) {
+        return guruFail(400, 'Please correct the marked fields.', { errors: { partnerCode: 'This partner code is not active. Check it with your partner.' } });
+      }
+    }
+    const known = (await guruRef.get()).exists;
+    await guruRef.set({ uid, ...value, ...(known ? {} : { createdAt: now }), updatedAt: now }, { merge: true });
+    return { status: 200, body: { ok: true } };
+  }
+
+  if (body.op === 'edit' || body.op === 'remove') {
+    if (!/^[\w-]{1,128}$/.test(id)) return guruFail(400, 'invalid id');
+    if (body.op === 'remove' && !isAdmin) return guruFail(403, 'admins only');
+    const ref = db.collection('guruStudents').doc(id);
+    const { value, errors } = checkGuruStudent(input);
+    if (body.op === 'edit' && Object.keys(errors).length) return guruFail(400, 'Please correct the marked fields.', { errors });
+    const kit = body.op === 'edit' ? await guruKit(db, value.productId) : null;
+    return db.runTransaction(async (tx) => {
+      const s = (await tx.get(ref)).data();
+      if (!s || s.status !== 'active' || (s.uid !== uid && !isAdmin)) return guruFail(404, 'Student not found.');
+      if (body.op === 'remove') {
+        if (s.kitStatus === 'paid') return guruFail(409, 'The course kit of this student is paid. Cancel or refund that order first.');
+        tx.update(ref, { status: 'removed', removedAt: now, removedBy: uid, updatedAt: now });
+        return { status: 200, body: { ok: true } };
+      }
+      const moved = value.productId !== s.productId;
+      if (moved && s.kitStatus === 'paid') return guruFail(409, 'The kit is already paid, so the course cannot change.');
+      if (moved && !kit) return guruFail(400, 'Please correct the marked fields.', { errors: { productId: 'This course kit is not available now.' } });
+      tx.update(ref, { ...value, ...(moved && kit ? kit : { productId: s.productId }), updatedAt: now });
+      return { status: 200, body: { ok: true } };
+    });
+  }
+
+  if (body.op === 'admission') {
+    if (!(await guruRef.get()).exists) return guruFail(409, 'Save your academy details first.');
+    const { value, errors } = checkGuruStudent(input);
+    if (Object.keys(errors).length) return guruFail(400, 'Please correct the marked fields.', { errors });
+    const kit = await guruKit(db, value.productId);
+    if (!kit) return guruFail(400, 'Please correct the marked fields.', { errors: { productId: 'This course kit is not available now.' } });
+    const student = { ...value, ...kit };
+    const key = guruStudentKey(student);
+    const [mine, open, settings] = await Promise.all([
+      db.collection('guruStudents').where('uid', '==', uid).get(),
+      db.collection('guruAdmissions').where('uid', '==', uid).where('status', '==', 'open').get(),
+      db.collection('siteSettings').doc('guruPortal').get(),
+    ]);
+    if (mine.docs.some((d) => d.data()?.status === 'active' && guruStudentKey(d.data() || {}) === key)) {
+      return guruFail(409, 'This student is already registered for this course.');
+    }
+    const fee = guruAdmissionFee(settings.data()?.admissionFee);
+    const reply = (rzp: string): GuruReply => ({ status: 200, body: { ok: true, razorpayOrderId: rzp, fee, amount: fee * 100, keyId: process.env.RAZORPAY_KEY_ID } });
+    // The same student started before: never charge twice for it.
+    for (const d of open.docs) {
+      const draft = d.data() || {};
+      if (guruStudentKey(draft.student || {}) !== key) continue;
+      const state = await settleGuruDraft(db, d.id, draft, now);
+      if (state === 'paid') return { status: 200, body: { ok: true, admitted: true, id: d.id } };
+      if (state === 'waiting') return guruFail(409, 'A payment for this student is still being confirmed. Please wait a few minutes.');
+      if (whole(draft.fee) === fee) {
+        await db.collection('guruAdmissions').doc(d.id).update({ student, updatedAt: now });
+        return reply(d.id);
+      }
+    }
+    const order = await razorpayCreateOrder(fee * 100, `guru_${now.toMillis()}`, { type: 'guru_admission', student: value.name, guru: value.guruName });
+    await db.collection('guruAdmissions').doc(order.id).set({ uid, student, fee, status: 'open', createdAt: now, updatedAt: now });
+    return reply(order.id);
+  }
+
+  if (body.op === 'confirm') {
+    if (!/^[\w-]{1,128}$/.test(id)) return guruFail(400, 'invalid id');
+    const draft = (await db.collection('guruAdmissions').doc(id).get()).data();
+    if (!draft || draft.uid !== uid) return guruFail(404, 'Payment not found.');
+    return { status: 200, body: { ok: true, state: await settleGuruDraft(db, id, draft, now) } };
+  }
+
+  if (body.op === 'sync') {
+    const [open, students] = await Promise.all([
+      db.collection('guruAdmissions').where('uid', '==', uid).where('status', '==', 'open').get(),
+      db.collection('guruStudents').where('uid', '==', uid).get(),
+    ]);
+    let admitted = 0;
+    let waiting = 0;
+    const drafts = open.docs.map((d) => ({ id: d.id, data: d.data() || {} })).sort((a, b) => millis(b.data.createdAt) - millis(a.data.createdAt)).slice(0, 10);
+    await Promise.all(drafts.map(async ({ id: rzp, data }) => {
+      try {
+        const state = await settleGuruDraft(db, rzp, data, now);
+        if (state === 'paid') admitted++;
+        else if (state === 'waiting') waiting++;
+        else if (now.toMillis() - millis(data.createdAt) > GURU_DRAFT_MS) await db.collection('guruAdmissions').doc(rzp).update({ status: 'expired' });
+      } catch (err) {
+        console.warn('[notify-order] guru admission', rzp, 'not checked:', err instanceof Error ? err.message : err);
+      }
+    }));
+    const pending = students.docs.map(guruKitRow).filter((r) => r.data.status === 'active' && r.kitStatus === 'pending');
+    let linked = 0;
+    if (pending.length) {
+      const oldest = Math.min(...pending.map((r) => r.createdAtMs));
+      const orders = await db.collection('orders').where('userId', '==', uid).get();
+      for (const d of orders.docs) {
+        const order = d.data() || {};
+        if (Array.isArray(order.guruKitsLinked) || order.razorpayOrderId !== d.id) continue;
+        if (ENDED_STATUSES.includes(String(order.status || '')) || millis(order.createdAt) < oldest) continue;
+        try {
+          const payment = await loadPayment(db, d.id);
+          if (payment) linked += (await linkGuruKits(db, d.id, order, payment, now)).length;
+        } catch (err) {
+          console.warn('[notify-order] guru kit order', d.id, 'not checked:', err instanceof Error ? err.message : err);
+        }
+      }
+    }
+    return { status: 200, body: { ok: true, admitted, waiting, linked } };
+  }
+
+  return guruFail(400, 'op must be profile|admission|confirm|sync|edit|remove');
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   setCors(res);
   if (req.method === 'OPTIONS') return res.status(204).end();
@@ -2892,11 +3293,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const isGiftClaim = body.action === 'play-gift-claim';
   const isGiftReview = body.action === 'play-gift-review';
   const isPartnerAccount = body.action === 'partner-account';
-  if (!orderId && !isRelease && !isPartnerRefresh && !isPartnerReview && !isPartnerAccount) return res.status(400).json({ error: 'orderId is required' });
+  const isGuru = body.action === 'guru';
+  if (!orderId && !isRelease && !isPartnerRefresh && !isPartnerReview && !isPartnerAccount && !isGuru) return res.status(400).json({ error: 'orderId is required' });
   // An order id (and a card id, a document id under the caller's own user
   // document) is one path segment: a slash would reach another document.
   if (orderId && !/^[\w-]{1,128}$/.test(orderId)) return res.status(400).json({ error: 'invalid orderId' });
-  if (!isReconcile && !isRelease && !isScratch && !isPartnerRefresh && !isCoinReveal && !isPartnerReview && !isUpiClaim && !isUpiReview && !isPlayWin && !isGiftClaim && !isGiftReview && !isPartnerAccount) {
+  if (!isReconcile && !isRelease && !isScratch && !isPartnerRefresh && !isCoinReveal && !isPartnerReview && !isUpiClaim && !isUpiReview && !isPlayWin && !isGiftClaim && !isGiftReview && !isPartnerAccount && !isGuru) {
     if (!audience || !['customer', 'admins', 'delivery'].includes(audience)) {
       return res.status(400).json({ error: 'audience must be customer|admins|delivery' });
     }
@@ -2973,6 +3375,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     } catch (err) {
       console.error('[notify-order] partner-account failed:', err instanceof Error ? err.message : err);
       return res.status(503).json({ error: 'Could not save the partner. Try again.' });
+    }
+  }
+
+  if (isGuru) {
+    try {
+      const r = await guruPortal(db, callerUid, isAdmin, body, admin.firestore.Timestamp.now());
+      return res.status(r.status).json(r.body);
+    } catch (err) {
+      console.error('[notify-order] guru failed:', err instanceof Error ? err.message : err);
+      return res.status(503).json({ error: 'Could not reach the payment service. Please try again.' });
     }
   }
 

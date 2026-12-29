@@ -117,11 +117,17 @@ class FakeTx {
     this.db = db;
   }
   async get(ref: FakeDoc): Promise<FakeSnap>;
-  async get(ref: FakeCollection): Promise<{ docs: FakeSnap[]; empty: boolean; size: number }>;
-  async get(ref: FakeDoc | FakeCollection) {
+  async get(ref: FakeCollection | FakeQuery): Promise<{ docs: FakeSnap[]; empty: boolean; size: number }>;
+  async get(ref: FakeDoc | FakeCollection | FakeQuery) {
     if (this.writes.length) throw new Error('Firestore transactions require all reads before all writes');
     if (ref instanceof FakeCollection) {
       this.reads.set(`coll:${ref.path}`, this.db.stamp(`coll:${ref.path}`));
+      await Promise.resolve();
+      return ref.get();
+    }
+    if (ref instanceof FakeQuery) {
+      // Coarser than Firestore (any change in the collection retries), never looser.
+      this.reads.set(`coll:${ref.coll.path}`, this.db.stamp(`coll:${ref.coll.path}`));
       await Promise.resolve();
       return ref.get();
     }

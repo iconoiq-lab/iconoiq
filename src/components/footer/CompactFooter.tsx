@@ -5,6 +5,7 @@ import type { Category } from "@/services/categoryService";
 import { BRAND } from "@/config/brand";
 import { LOGO } from "@/config/logoSize";
 import { INFORMATION_LINKS, dedupeFooterLinks } from "./footerLinks";
+import { PORTAL_LINKS } from "./portalLinks";
 import { CopyrightLine, CreditLine } from "./FooterLegal";
 import { SOCIAL_LABELS, resolveFooterHref, socialIconFor } from "./footerShared";
 
@@ -27,6 +28,7 @@ const LINK_CLASS =
 const CompactFooter = ({ settings, categories }: CompactFooterProps) => {
   const links = dedupeFooterLinks([
     ...(settings.shopLinks || []).filter(Boolean).map((name) => ({ name, to: resolveFooterHref(name, categories) })),
+    ...PORTAL_LINKS,
     ...INFORMATION_LINKS,
   ]);
   const socials = (settings.socialLinks || []).filter((s) => s.active && s.url);

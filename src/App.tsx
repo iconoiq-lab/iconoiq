@@ -53,6 +53,7 @@ const PurchaseSummary = lazy(() => import("./pages/PurchaseSummary"));
 const DealerProgramme = lazy(() => import("./pages/DealerProgramme"));
 const PartnerArea = lazy(() => import("./pages/PartnerArea"));
 const PartnerLogin = lazy(() => import("./pages/PartnerLogin"));
+const GuruPortal = lazy(() => import("./pages/GuruPortal"));
 const SecurityPage = lazy(() => import("./pages/SecurityPage"));
 const GiftScratch = lazy(() => import("./pages/GiftScratch"));
 const PlayWin = lazy(() => import("./pages/PlayWin"));
@@ -85,6 +86,7 @@ const AdminCustomers = lazy(() => import("./pages/admin/AdminCustomers"));
 const AdminCustomerDetails = lazy(() => import("./pages/admin/AdminCustomerDetails"));
 const AdminDealers = lazy(() => import("./pages/admin/AdminDealers"));
 const AdminPartners = lazy(() => import("./pages/admin/AdminPartners"));
+const AdminGurus = lazy(() => import("./pages/admin/AdminGurus"));
 const AdminBusinessPartners = lazy(() => import("./pages/admin/AdminBusinessPartners"));
 const AdminSiteSettings = lazy(() => import("./pages/admin/AdminSiteSettings"));
 const AdminSilverRate = lazy(() => import("./pages/admin/AdminSilverRate"));
@@ -295,6 +297,12 @@ const App = () => {
                   <PartnerLogin />
                 </FeatureGate>
               } />
+              {/* Academy teachers: guests see what it is and sign in. */}
+              <Route path="/guru" element={
+                <FeatureGate feature="guruPortal">
+                  <GuruPortal />
+                </FeatureGate>
+              } />
               <Route path="/dealer" element={
                 <FeatureGate feature="dealers">
                   <DealerProgramme />
@@ -393,6 +401,7 @@ const App = () => {
                 <Route path="customers/:customerId" element={<AdminCustomerDetails />} />
                 <Route path="dealers" element={<FeatureGate feature="dealers" fallback="/admin/dashboard"><AdminDealers /></FeatureGate>} />
                 <Route path="partners" element={<FeatureGate feature="dealers" fallback="/admin/dashboard"><AdminPartners /></FeatureGate>} />
+                <Route path="gurus" element={<FeatureGate feature="guruPortal" fallback="/admin/dashboard"><AdminGurus /></FeatureGate>} />
                 <Route path="newsletter" element={<FeatureGate feature="newsletter" fallback="/admin/dashboard"><AdminNewsletterSubscriptions /></FeatureGate>} />
                 <Route path="storage" element={<AdminStorage />} />
               </Route>

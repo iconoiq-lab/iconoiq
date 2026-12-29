@@ -183,7 +183,7 @@ export class DealerPricingChangedError extends Error {
 }
 
 /** Inject checkout.js once and resolve when it is ready. */
-function loadRazorpayScript(): Promise<void> {
+export function loadRazorpayScript(): Promise<void> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined') {
       reject(new Error('Razorpay can only run in the browser'));

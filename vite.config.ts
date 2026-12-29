@@ -64,6 +64,8 @@ function razorpayApiDevMiddleware() {
   const routes: Record<string, () => Promise<{ default: Function }>> = {
     "/api/create-order": () => import("./api/create-order.ts"),
     "/api/verify-payment": () => import("./api/verify-payment.ts"),
+    // Rewards, partner and Guru Portal actions (the push part needs no local set-up).
+    "/api/notify-order": () => import("./api/notify-order.ts"),
     // Media uploads / deletes / storage usage (Cloudflare R2).
     "/api/media": () => import("./api/media.ts"),
   };

@@ -471,6 +471,8 @@ service cloud.firestore {
             'partnerCode', 'partnerUid', 'partnerFamily',
             // Lakshmi coin card: written only by api/notify-order.ts (mirror of payments/<id>.coinGift).
             'coinGift',
+            // Students whose course kit this order paid for (api/notify-order.ts linkGuruKits).
+            'guruKitsLinked',
             // The shop's decision on a manual UPI payment (api/notify-order.ts review-upi-payment).
             'upiReview'
           ]);
@@ -622,6 +624,21 @@ service cloud.firestore {
     // Play & Win gift claims (a won silver coin and where to send it): written only by
     // api/notify-order.ts (play-gift-claim by the winner, play-gift-review by an admin).
     match /playGiftClaims/{claimId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // --- GURU PORTAL (academy teachers and their students) ---
+    // gurus/<uid> = the teacher's own details, guruStudents/<admission payment>
+    // = one student whose admission fee is paid. Both written only by
+    // api/notify-order.ts (action 'guru'), so a student can never exist without
+    // a payment Razorpay confirmed. guruAdmissions (started, not yet paid) is
+    // server-only: no rule matches it.
+    match /gurus/{uid} {
+      allow read: if isAdmin() || (isAuthenticated() && uid == request.auth.uid);
+      allow write: if false;
+    }
+    match /guruStudents/{studentId} {
       allow read: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
       allow write: if false;
     }
