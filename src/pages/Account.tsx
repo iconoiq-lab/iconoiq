@@ -35,6 +35,7 @@ import { updateSecuritySettings } from '@/services/securityService';
 import { validatePassword } from '@/lib/passwordValidation';
 import { checkSignupPhone, effectiveWhatsAppChoice } from '@/lib/whatsappOtpPolicy';
 import { formatINR, formatDateTime } from '@/lib/format';
+import { isGuruLogin } from '@/lib/guru';
 import { fadeUp } from '@/lib/motion';
 import WhatsAppSetupModal from '@/components/auth/WhatsAppSetupModal';
 import { toast } from 'sonner';
@@ -221,7 +222,6 @@ const REASON_COPY: Record<string, string> = {
   cart: 'Sign in to check out. Your bag is saved.',
   wishlist: 'Sign in to see your saved items.',
   dealer: 'Sign in or create an account to apply. We will bring you back to the programme page.',
-  guru: 'Sign in or create an account to open the Guru Portal. We will bring you back to it.',
 };
 
 /** Sign-up uses the same password policy as reset (owner decision AUTH-24). */
@@ -908,7 +908,7 @@ const AccountPage = () => {
     ...(playWinOn ? [{ id: 'play', label: 'Play & Win', icon: Gift, path: '/play' }] : []),
     ...(playWinOn ? [{ id: 'prizes', label: 'My prizes', icon: Trophy, path: '/play#my-prizes' }] : []),
     ...(isPartner ? [{ id: 'partner', label: 'Partner area', icon: GraduationCap, path: '/account/partner' }] : []),
-    ...(isOn('guruPortal') ? [{ id: 'guru', label: 'Guru Portal', icon: BookOpen, path: '/guru' }] : []),
+    ...(isOn('guruPortal') && isGuruLogin(user?.email) ? [{ id: 'guru', label: 'Guru Portal', icon: BookOpen, path: '/guru' }] : []),
     ...(programmeEntry ? [{ id: 'dealer', label: 'Dealer & partner programme', icon: Store, path: '/dealer' }] : []),
     ...(isOn('videoCalls') ? [{ id: 'videocalls', label: 'My video calls', icon: Video, path: '/my-video-calls' }] : []),
     { id: 'editProfile', label: 'Edit profile', icon: Edit, path: '/account/profile-edit' },
@@ -925,7 +925,7 @@ const AccountPage = () => {
     ...(playWinOn ? [{ label: 'Play & Win', icon: Gift, href: '/play' }] : []),
     ...(playWinOn ? [{ label: 'My prizes', icon: Trophy, href: '/play#my-prizes' }] : []),
     ...(isPartner ? [{ label: 'Partner area', icon: GraduationCap, href: '/account/partner', approved: partnerStatus === 'approved' }] : []),
-    ...(isOn('guruPortal') ? [{ label: 'Guru Portal', icon: BookOpen, href: '/guru' }] : []),
+    ...(isOn('guruPortal') && isGuruLogin(user?.email) ? [{ label: 'Guru Portal', icon: BookOpen, href: '/guru' }] : []),
     ...(programmeEntry ? [{ label: 'Dealer & partner programme', icon: Store, href: '/dealer', approved: approvedDealer }] : []),
     ...(isOn('videoCalls') ? [{ label: 'My video calls', icon: Video, href: '/my-video-calls' }] : []),
     { label: 'Edit profile', icon: Edit, href: '/account/profile-edit' },

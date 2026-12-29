@@ -1,425 +1,203 @@
 // ============================================
-// GURU PORTAL (/guru): academy teachers register their students. The admission
-// fee is paid at once and only then is the student added; the course kit fee
-// is paid later through the normal checkout (client voice note 2026-12-24).
+// GURU PORTAL (/guru): an academy signs in with the user ID and password the
+// shop made for it, enrolls students (free), registers them (fee per student)
+// and buys their course kits. Client voice notes 2026-12-24 and 2026-12-29.
 // ============================================
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
-import { CircleCheck, Clock, Pencil, Search, UserPlus } from 'lucide-react';
-import Header from '@/components/Header';
-import Footer from '@/components/Footer';
-import { EditStudentDialog, EMPTY_STUDENT, focusFirstError, ProfileForm, StudentFields, type FormErrors, type StudentForm } from '@/components/guru/GuruForms';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { Eye, EyeOff } from 'lucide-react';
+import { GuruCourses } from '@/components/guru/GuruCourses';
+import { GuruDashboard } from '@/components/guru/GuruDashboard';
+import { GuruEnrollment } from '@/components/guru/GuruEnrollment';
+import { Field } from '@/components/guru/GuruForms';
+import { GURU_PANEL, GuruLayout, GuruLogo } from '@/components/guru/GuruLayout';
+import { GuruRegistration } from '@/components/guru/GuruRegistration';
 import { PanelSkeleton } from '@/components/skeletons';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { IconButton } from '@/components/ui/icon-button';
-import { Input } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
-import { StatusBadge } from '@/components/ui/status-badge';
+import { BRAND } from '@/config/brand';
 import { useAuth } from '@/contexts/AuthContext';
-import { useCart } from '@/contexts/CartContext';
 import { useActiveProducts } from '@/hooks/useActiveProducts';
+import { useCustomerSupport } from '@/hooks/useCustomerSupport';
 import { usePageMeta } from '@/hooks/usePageMeta';
 import { describeError } from '@/lib/errorMessage';
-import { formatINR, plural } from '@/lib/format';
-import { checkGuruStudent, GURU_ADMISSION_FEE } from '@/lib/guru';
-import { cn } from '@/lib/utils';
-import { rememberCouponCode, validateCoupon } from '@/services/couponService';
+import { cleanGuruLoginId, guruFees, guruLoginEmail, GURU_LOGIN_RE, isGuruLogin, type GuruFees, type GuruScheme } from '@/lib/guru';
+import { validateCoupon } from '@/services/couponService';
 import {
-  GuruFormError,
-  payGuruAdmission,
-  rememberedGuruKits,
-  rememberGuruKits,
-  subscribeGuruFee,
-  subscribeGuruProfile,
+  subscribeGuruAcademy,
+  subscribeGuruBills,
+  subscribeGuruFees,
+  subscribeGuruSchemes,
   subscribeGuruStudents,
   syncGuruPortal,
-  type GuruProfile,
+  type GuruAcademy,
+  type GuruBill,
   type GuruStudent,
 } from '@/services/guruService';
-import type { Product } from '@/services/productService';
-import { PaymentCancelledError } from '@/services/razorpayService';
 
-const PANEL = 'rounded-panel border border-foreground/10 tx-sheet p-5 sm:p-6';
-
-const Shell = ({ children }: { children: ReactNode }) => (
-  <div className="min-h-dvh tx-paper">
-    <Header />
-    <main id="main" tabIndex={-1} className="mx-auto max-w-6xl px-4 py-8 pb-28 outline-none lg:py-12">
-      {children}
+/** The page around the login and the short messages. */
+const Card = ({ title, children }: { title: string; children: ReactNode }) => (
+  <div className="flex min-h-dvh flex-col tx-paper">
+    <main id="main" tabIndex={-1} className="m-auto w-full max-w-md px-4 py-10 outline-none">
+      <Link to="/" aria-label={`${BRAND.name} shop`} className="mx-auto mb-8 block w-fit"><GuruLogo className="h-11" /></Link>
+      <div className={GURU_PANEL}>
+        <h1 className="font-heading text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
+        {children}
+      </div>
     </main>
-    <Footer />
   </div>
 );
 
 export default function GuruPortal() {
-  usePageMeta({
-    title: 'Guru Portal',
-    description: 'For academy teachers: register your students, pay the admission fee and the course kit fees in one place.',
-  });
+  usePageMeta({ title: 'Guru Academy login', description: 'For academy teachers: enroll and register your students and buy their course kits.', noindex: true });
   const { user, loading } = useAuth();
-  const [fee, setFee] = useState(GURU_ADMISSION_FEE);
-  useEffect(() => subscribeGuruFee(setFee), []);
-
-  if (loading) return <Shell><PanelSkeleton lines={5} label="Loading the Guru Portal" /></Shell>;
-  if (!user) return <Shell><Welcome fee={fee} /></Shell>;
-  return <Shell><Portal key={user.uid} uid={user.uid} fee={fee} /></Shell>;
+  if (loading) return <Card title="Guru Academy"><PanelSkeleton lines={4} label="Loading the Guru Portal" /></Card>;
+  if (!user) return <Login />;
+  if (!isGuruLogin(user.email)) return <OtherAccount />;
+  return <Portal key={user.uid} uid={user.uid} />;
 }
 
-function Welcome({ fee }: { fee: number }) {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const go = (signUp: boolean) => navigate('/login', { state: { from: location, reason: 'guru', signUp } });
-  const steps = [
-    ['Register the student', 'Name, age, parent phone and email, Guru name and the course kit.'],
-    [`Pay the ${formatINR(fee)} admission fee`, 'The student is added as soon as the payment goes through.'],
-    ['Pay the course kit fee when you are ready', 'The portal shows which kits are still pending. Pay for one student or many together.'],
-  ];
-  return (
-    <div className="grid items-start gap-10 lg:grid-cols-2 lg:gap-16 lg:py-8">
-      <div>
-        <h1 className="font-heading text-4xl font-semibold tracking-tight text-foreground [text-wrap:balance] sm:text-5xl">Guru Portal</h1>
-        <p className="mt-4 max-w-prose text-base leading-relaxed text-muted-foreground">
-          For academy teachers. Register your students and pay their admission and course kit fees in one place.
-        </p>
-        <div className="mt-8 flex flex-wrap gap-3">
-          <Button size="lg" onClick={() => go(false)}>Sign in</Button>
-          <Button size="lg" variant="outline" onClick={() => go(true)}>Create account</Button>
-        </div>
-      </div>
-      <ol className={cn(PANEL, 'divide-y divide-foreground/10 py-1 sm:py-2')}>
-        {steps.map(([title, text], i) => (
-          <li key={title} className="flex gap-4 py-5">
-            <span aria-hidden="true" className="font-heading text-2xl font-semibold tabular-nums text-primary">{i + 1}</span>
-            <div>
-              <h2 className="text-base font-semibold text-foreground">{title}</h2>
-              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{text}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-function Portal({ uid, fee }: { uid: string; fee: number }) {
-  const { user, userProfile } = useAuth();
-  const kits = useActiveProducts();
-  const [profile, setProfile] = useState<GuruProfile | null | undefined>(undefined);
-  const [students, setStudents] = useState<GuruStudent[] | null>(null);
-  const [error, setError] = useState('');
-  const [waiting, setWaiting] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const known = !!profile;
-
-  useEffect(() => {
-    const fail = (e: Error) => setError(describeError(e));
-    const offs = [subscribeGuruProfile(uid, setProfile, fail), subscribeGuruStudents(uid, setStudents, fail)];
-    return () => offs.forEach((off) => off());
-  }, [uid]);
-
-  // A payment whose window was closed before we heard back is finished now.
-  useEffect(() => {
-    if (!known) return;
-    let live = true;
-    syncGuruPortal().then((n) => live && setWaiting(n)).catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [known]);
-
-  if (error) return <Notice tone="danger" title="We couldn't load your portal">{error}</Notice>;
-  if (profile === undefined || students === null || kits === null) return <PanelSkeleton lines={6} label="Loading the Guru Portal" />;
-
-  if (!profile) {
-    return (
-      <div className="mx-auto max-w-xl">
-        <h1 className="font-heading text-3xl font-semibold tracking-tight text-foreground">Guru Portal</h1>
-        <p className="mb-6 mt-2 text-sm text-muted-foreground">Tell us about your academy once, then start registering students.</p>
-        <div className={PANEL}>
-          <ProfileForm
-            profile={null}
-            start={{ name: userProfile?.username || user?.displayName || '', phone: userProfile?.phone || '' }}
-            onSaved={() => toast.success('Your portal is ready')}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  const pending = students.filter((s) => !s.kitPaid).length;
-  return (
-    <>
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="min-w-0">
-          <h1 className="font-heading text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">Guru Portal</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {profile.academy}, {profile.city} · {profile.name}
-            {profile.partnerCode && <> · Partner code <span className="font-semibold text-foreground">{profile.partnerCode}</span></>}
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => setEditing(true)}><Pencil aria-hidden="true" /> Edit details</Button>
-      </div>
-
-      <div className="mt-6 space-y-3">
-        {pending > 0 && (
-          <Notice
-            tone="warning"
-            title={`${plural(pending, 'course kit fee')} pending to pay`}
-            action={<Button asChild size="sm" variant="outline"><a href="#students">See pending students</a></Button>}
-          >
-            Pay when you are ready, for one student or many together.
-          </Notice>
-        )}
-        {waiting > 0 && (
-          <Notice tone="info" title={`${plural(waiting, 'admission payment')} being confirmed`}>
-            The student is added as soon as the bank confirms it. Open this page again in a few minutes.
-          </Notice>
-        )}
-      </div>
-
-      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-8">
-        <Registration fee={fee} kits={kits} />
-        <Students uid={uid} students={students} kits={kits} partnerCode={profile.partnerCode} />
-      </div>
-
-      <Dialog open={editing} onOpenChange={setEditing}>
-        <DialogContent className="max-h-[92dvh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Your details</DialogTitle>
-            <DialogDescription>The shop sees these next to your students.</DialogDescription>
-          </DialogHeader>
-          <ProfileForm profile={profile} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); toast.success('Details saved'); }} />
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
-function Registration({ fee, kits }: { fee: number; kits: Product[] }) {
-  const { user, userProfile } = useAuth();
-  const [form, setForm] = useState<StudentForm>(EMPTY_STUDENT);
-  const [errors, setErrors] = useState<FormErrors>({});
-  const [problem, setProblem] = useState('');
+function Login() {
+  const { login } = useAuth();
+  const [loginId, setLoginId] = useState('');
+  const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
-  const submit = async (e: FormEvent<HTMLFormElement>) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const el = e.currentTarget;
-    const found = checkGuruStudent({ ...form }).errors;
-    setErrors(found);
-    setProblem('');
-    if (Object.keys(found).length) return focusFirstError(el);
+    const id = cleanGuruLoginId(loginId);
+    if (!GURU_LOGIN_RE.test(id)) return setError('Enter the user ID ICONOIQ gave you.');
+    if (!password) return setError('Enter your password.');
     setBusy(true);
+    setError('');
     try {
-      const result = await payGuruAdmission({ ...form }, {
-        name: userProfile?.username || user?.displayName || '',
-        email: user?.email || '',
-        contact: userProfile?.phone || '',
-      });
-      if (result === 'added') toast.success(`${form.name.trim()} is registered`);
-      else toast(`Payment received. ${form.name.trim()} will show here as soon as the bank confirms it.`);
-      // The same Guru usually registers several students in a row.
-      setForm({ ...EMPTY_STUDENT, guruName: form.guruName, productId: form.productId });
+      await login(guruLoginEmail(id), password);
     } catch (err) {
-      if (err instanceof PaymentCancelledError) setProblem(`The student is not added yet: the ${formatINR(fee)} admission fee was not paid.`);
-      else if (err instanceof GuruFormError) {
-        setErrors(err.errors);
-        focusFirstError(el);
-      } else setProblem(describeError(err));
-    } finally {
+      const code = String((err as { code?: string })?.code || '');
+      setError(
+        code === 'auth/too-many-requests' ? 'Too many tries. Please wait a few minutes and try again.'
+          : code === 'auth/network-request-failed' ? 'No connection. Check your internet and try again.'
+            : 'The user ID or password is wrong. Ask ICONOIQ if you forgot your password.',
+      );
       setBusy(false);
     }
   };
 
   return (
-    <section aria-labelledby="reg-title" className={PANEL}>
-      <h2 id="reg-title" className="font-heading text-xl font-semibold tracking-tight text-foreground">Student registration</h2>
-      <p className="mb-5 mt-1 text-sm text-muted-foreground">The student is added after the admission fee is paid.</p>
-      <form onSubmit={submit} noValidate>
-        <StudentFields form={form} errors={errors} kits={kits} onChange={(p) => setForm((f) => ({ ...f, ...p }))} />
-        <div className="mt-6 flex items-baseline justify-between border-t border-foreground/10 pt-4 text-sm">
-          <span className="text-muted-foreground">Admission fee per student</span>
-          <span className="text-lg font-semibold tabular-nums text-foreground">{formatINR(fee)}</span>
+    <Card title="Guru Academy login">
+      <p className="mt-1 text-sm text-muted-foreground">Sign in with the user ID and password ICONOIQ gave your academy.</p>
+      <form onSubmit={submit} noValidate className="mt-6 space-y-5">
+        <Field label="User ID" value={loginId} onChange={(v) => setLoginId(v.toUpperCase())} autoComplete="username" maxLength={20} inputClassName="uppercase" />
+        <div>
+          <Field label="Password" value={password} onChange={setPassword} type={show ? 'text' : 'password'} autoComplete="current-password" maxLength={64} />
+          <Button type="button" variant="ghost" size="sm" className="mt-1 -ml-2 px-2" aria-pressed={show} onClick={() => setShow((s) => !s)}>
+            {show ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />} {show ? 'Hide password' : 'Show password'}
+          </Button>
         </div>
-        {problem && <Notice tone="danger" compact className="mt-4">{problem}</Notice>}
-        <Button type="submit" size="lg" className="mt-4 w-full" disabled={busy}>
-          {busy ? <Spinner /> : <UserPlus aria-hidden="true" />} Pay {formatINR(fee)} and add student
-        </Button>
-        <p className="mt-3 text-center text-xs text-muted-foreground">The course kit fee is separate. You pay it later.</p>
+        {error && <Notice tone="danger" compact>{error}</Notice>}
+        <Button type="submit" size="lg" className="w-full" disabled={busy}>{busy && <Spinner />} Sign in</Button>
       </form>
-    </section>
+      <Support className="mt-5">No login yet? Contact ICONOIQ</Support>
+    </Card>
   );
 }
 
-type Filter = 'all' | 'pending' | 'paid';
+/** One line with the shop's live phone number, when it has one. */
+function Support({ children, className = '' }: { children: ReactNode; className?: string }) {
+  const phone = useCustomerSupport().phone;
+  return (
+    <p className={`text-sm text-muted-foreground ${className}`}>
+      {children}{phone && <>: <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} className="whitespace-nowrap font-medium text-primary underline-offset-4 hover:underline">{phone}</a></>}
+    </p>
+  );
+}
 
-function Students({ uid, students, kits, partnerCode }: { uid: string; students: GuruStudent[]; kits: Product[]; partnerCode: string }) {
-  const navigate = useNavigate();
-  const { items, addToCart, updateQuantity, removeFromCart } = useCart();
-  const [filter, setFilter] = useState<Filter>('all');
-  const [search, setSearch] = useState('');
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [edit, setEdit] = useState<GuruStudent | null>(null);
-  const [percent, setPercent] = useState<number | null>(null);
-  const byId = useMemo(() => new Map(kits.map((k) => [k.id!, k])), [kits]);
+function OtherAccount() {
+  const { logout } = useAuth();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card title="Guru Academy login">
+      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">You are signed in with a shop account. The Guru Portal has its own login: the user ID ICONOIQ gave your academy.</p>
+      <div className="mt-6 flex flex-wrap gap-3">
+        <Button disabled={busy} onClick={() => { setBusy(true); logout().catch(() => setBusy(false)); }}>{busy && <Spinner />} Use academy login</Button>
+        <Button asChild variant="outline"><Link to="/">Go to the shop</Link></Button>
+      </div>
+    </Card>
+  );
+}
+
+function Portal({ uid }: { uid: string }) {
+  const { logout } = useAuth();
+  const kits = useActiveProducts();
+  const [academy, setAcademy] = useState<GuruAcademy | null | undefined>(undefined);
+  const [students, setStudents] = useState<GuruStudent[] | null>(null);
+  const [bills, setBills] = useState<GuruBill[] | null>(null);
+  const [schemes, setSchemes] = useState<GuruScheme[]>([]);
+  const [fees, setFees] = useState<GuruFees>(guruFees(null));
+  const [percent, setPercent] = useState(0);
+  const [waiting, setWaiting] = useState(0);
+  const [error, setError] = useState('');
+  const known = !!academy;
+  const code = academy?.partnerCode ?? '';
+
+  useEffect(() => {
+    const fail = (e: Error) => setError(describeError(e));
+    const offs = [
+      subscribeGuruAcademy(uid, setAcademy, fail),
+      subscribeGuruStudents(uid, setStudents, fail),
+      subscribeGuruBills(uid, setBills, fail),
+      subscribeGuruFees(setFees),
+    ];
+    return () => offs.forEach((off) => off());
+  }, [uid]);
+
+  // Schemes are for academies only, so ask once this account is known to be one.
+  useEffect(() => {
+    if (!known) return;
+    let live = true;
+    // A payment whose window was closed before we heard back is finished now.
+    syncGuruPortal().then((n) => live && setWaiting(n)).catch(() => undefined);
+    const off = subscribeGuruSchemes((rows) => setSchemes(rows.filter((s) => s.active)), () => setSchemes([]));
+    return () => {
+      live = false;
+      off();
+    };
+  }, [known]);
 
   useEffect(() => {
     let live = true;
-    setPercent(null);
-    if (partnerCode) {
-      validateCoupon(partnerCode, 100, [], uid)
-        .then((r) => live && setPercent(r.valid ? r.discount ?? 0 : 0))
-        .catch(() => undefined);
-    }
+    setPercent(0);
+    if (code) validateCoupon(code, 100, [], uid).then((r) => live && setPercent(r.valid ? r.discount ?? 0 : 0)).catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [partnerCode, uid]);
+  }, [code, uid]);
 
-  const pending = students.filter((s) => !s.kitPaid);
-  const inStock = (s: GuruStudent) => (byId.get(s.productId)?.inventory?.stock ?? 0) > 0;
-  const payable = pending.filter(inStock);
-  const chosen = payable.filter((s) => picked.has(s.id));
-  const q = search.trim().toLowerCase();
-  const shown = students.filter(
-    (s) => (filter === 'all' || (filter === 'paid') === s.kitPaid) && (!q || `${s.name} ${s.guruName} ${s.parentPhone} ${s.productName}`.toLowerCase().includes(q)),
-  );
-  const total = chosen.reduce((t, s) => t + (byId.get(s.productId)?.price ?? 0), 0);
-  const off = percent ? Math.round((total * percent) / 100) : 0;
-  const allPicked = payable.length > 0 && chosen.length === payable.length;
+  const signOut = () => void logout().catch((e) => setError(describeError(e)));
 
-  const toggle = (id: string) =>
-    setPicked((p) => {
-      const next = new Set(p);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-
-  const starting = useRef(false);
-  const pay = () => {
-    if (starting.current) return;
-    const count = new Map<string, number>();
-    for (const s of chosen) count.set(s.productId, (count.get(s.productId) ?? 0) + 1);
-    // One kit per chosen student, also when an earlier attempt left kits in the bag.
-    for (const [id, quantity] of count) {
-      const p = byId.get(id)!;
-      const ok = items.some((i) => i.id === id)
-        ? updateQuantity(id, quantity)
-        : addToCart({ id, name: p.name, price: p.price, image: p.media?.thumbnail || p.media?.images?.[0] || '', category: p.category || 'Products', stock: p.inventory?.stock }, quantity);
-      if (!ok) return;
-    }
-    starting.current = true;
-    for (const id of rememberedGuruKits(uid)?.products ?? []) {
-      if (!count.has(id) && items.some((i) => i.id === id)) void removeFromCart(id);
-    }
-    rememberGuruKits({ uid, ids: chosen.map((s) => s.id), products: [...count.keys()] });
-    if (partnerCode) rememberCouponCode(partnerCode);
-    navigate('/checkout', { state: { from: 'guru' } });
-  };
-
-  const tabs: Array<[Filter, string, number]> = [
-    ['all', 'All', students.length],
-    ['pending', 'Kit fee pending', pending.length],
-    ['paid', 'Kit fee paid', students.length - pending.length],
-  ];
-
+  if (error) return <Card title="We couldn't load your portal"><p className="mt-2 text-sm text-muted-foreground">{error}</p><Button className="mt-5" onClick={() => window.location.reload()}>Try again</Button></Card>;
+  if (academy === undefined || !students || !bills || !kits) return <Card title="Guru Academy"><PanelSkeleton lines={5} label="Loading the Guru Portal" /></Card>;
+  if (!academy || !academy.active) {
+    return (
+      <Card title={academy ? 'Your academy login is switched off' : 'This academy login is closed'}>
+        <Support className="mt-2">Please contact ICONOIQ</Support>
+        <Button className="mt-5" variant="outline" onClick={signOut}>Sign out</Button>
+      </Card>
+    );
+  }
   return (
-    <section id="students" aria-labelledby="stu-title" className={cn(PANEL, 'scroll-mt-28')}>
-      <h2 id="stu-title" className="font-heading text-xl font-semibold tracking-tight text-foreground">My students</h2>
-      {students.length === 0 ? (
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">No students yet. Fill in the registration form and pay the admission fee; the student then shows here.</p>
-      ) : (
-        <>
-          <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Show students">
-            {tabs.map(([id, label, n]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={filter === id}
-                onClick={() => setFilter(id)}
-                className="min-h-10 rounded-full border border-foreground/15 px-4 text-sm font-medium text-foreground transition-colors duration-hover hover:border-primary/50 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-              >
-                {label} <span className="tabular-nums">({n})</span>
-              </button>
-            ))}
-          </div>
-          {students.length > 8 && (
-            <div className="relative mt-3">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input aria-label="Search students" placeholder="Search name, phone or course" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
-            </div>
-          )}
-          {payable.length > 1 && filter !== 'paid' && (
-            <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium text-foreground">
-              <Checkbox checked={allPicked} onCheckedChange={() => setPicked(allPicked ? new Set() : new Set(payable.map((s) => s.id)))} />
-              Select all kits you can pay now ({payable.length})
-            </label>
-          )}
-          <ul className="mt-2 divide-y divide-foreground/10 border-t border-foreground/10">
-            {shown.map((s) => (
-              <li key={s.id} className="flex gap-3 py-4">
-                <div className="w-5 shrink-0 pt-0.5">
-                  {!s.kitPaid && inStock(s) && (
-                    <Checkbox checked={picked.has(s.id)} onCheckedChange={() => toggle(s.id)} aria-label={`Select ${s.name} for the course kit fee`} />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="break-words text-base font-semibold text-foreground">{s.name} <span className="text-sm font-normal text-muted-foreground">· {s.age} yrs</span></p>
-                      <p className="mt-0.5 text-sm text-foreground">{s.productName}</p>
-                      <p className="mt-1 break-words text-xs text-muted-foreground">Guru: {s.guruName}</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">Parent: <span className="tabular-nums">{s.parentPhone}</span> · <span className="inline-block max-w-full">{s.parentEmail}</span></p>
-                    </div>
-                    <IconButton size="sm" label={`Edit ${s.name}`} onClick={() => setEdit(s)}><Pencil /></IconButton>
-                  </div>
-                  <dl className="mt-3 grid grid-cols-2 gap-3">
-                    <div>
-                      <dt className="mb-1 text-xs text-muted-foreground">Admission fee</dt>
-                      <dd><StatusBadge tone="success" icon={CircleCheck} label={`Paid ${formatINR(s.admissionFee)}`} /></dd>
-                    </div>
-                    <div>
-                      <dt className="mb-1 text-xs text-muted-foreground">Course kit fee</dt>
-                      <dd>
-                        {s.kitPaid ? (
-                          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                            <StatusBadge tone="success" icon={CircleCheck} label="Paid" />
-                            {s.kitOrderId && <Link to={`/account/orders/${s.kitOrderId}`} className="text-xs font-medium text-primary underline-offset-4 hover:underline">See order</Link>}
-                          </span>
-                        ) : (
-                          <StatusBadge tone="warning" icon={Clock} label="Pending" />
-                        )}
-                        {!s.kitPaid && !byId.has(s.productId) && <p className="mt-1 text-xs text-muted-foreground">This kit is not in the shop now. Edit the student to choose another.</p>}
-                        {!s.kitPaid && byId.has(s.productId) && !inStock(s) && <p className="mt-1 text-xs text-muted-foreground">Out of stock now. You can pay when it is back.</p>}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              </li>
-            ))}
-            {shown.length === 0 && <li className="py-8 text-center text-sm text-muted-foreground">No students match.</li>}
-          </ul>
-          {chosen.length > 0 && (
-            <div className="tx-sheet sticky bottom-0 z-sticky -mx-5 -mb-5 flex flex-wrap items-center justify-between gap-3 rounded-b-panel border-t border-foreground/15 px-5 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
-              <p className="text-sm text-muted-foreground" aria-live="polite">
-                {plural(chosen.length, 'kit')}
-                <span className="block text-lg font-semibold tabular-nums text-foreground">
-                  {formatINR(total - off)}{off > 0 && <s className="ml-2 text-sm font-normal text-muted-foreground">{formatINR(total)}</s>}
-                </span>
-                {off > 0 && <span className="text-xs">{percent}% off with {partnerCode}. Delivery is added at checkout.</span>}
-                {off === 0 && <span className="text-xs">Delivery is added at checkout.</span>}
-              </p>
-              <Button onClick={pay} className="w-full sm:w-auto">Pay course kit fee</Button>
-            </div>
-          )}
-        </>
-      )}
-      {edit && <EditStudentDialog student={edit} kits={kits} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); toast.success('Student saved'); }} />}
-    </section>
+    <GuruLayout academy={academy} onSignOut={signOut}>
+      <Routes>
+        <Route index element={<GuruDashboard academy={academy} students={students} bills={bills} schemes={schemes} percent={percent} waiting={waiting} />} />
+        <Route path="enrollment" element={<GuruEnrollment academy={academy} students={students} />} />
+        <Route path="registration" element={<GuruRegistration academy={academy} students={students} bills={bills} fees={fees} />} />
+        <Route path="courses" element={<GuruCourses key={academy.partnerCode} academy={academy} students={students} bills={bills} schemes={schemes} kits={kits} />} />
+        <Route path="*" element={<Navigate to="/guru" replace />} />
+      </Routes>
+    </GuruLayout>
   );
 }

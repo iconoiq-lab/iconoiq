@@ -62,10 +62,15 @@ before(async () => {
   await seed('users/guru1', { role: 'user' });
   await seed('users/guru2', { role: 'user' });
   await seed('gurus/guru1', { uid: 'guru1', name: 'Lakshmi' });
-  await seed('guruStudents/s1', { uid: 'guru1', name: 'Asha', kitStatus: 'pending' });
-  await seed('guruStudents/s2', { uid: 'guru2', name: 'Bala', kitStatus: 'pending' });
+  await seed('guruStudents/s1', { uid: 'guru1', name: 'Asha', stage: 'enrolled' });
+  await seed('guruStudents/s2', { uid: 'guru2', name: 'Bala', stage: 'enrolled' });
   await seed('guruAdmissions/a1', { uid: 'guru1', state: 'started' });
   await seed('siteSettings/guruPortal', { admissionFee: 190 });
+  await seed('guruBills/b1', { uid: 'guru1', total: 190 });
+  await seed('guruPurchases/p1', { uid: 'guru1', partnerPercent: 15 });
+  await seed('guruCounters/bills', { registration: 1 });
+  await seed('guruSchemes/s1', { name: '4+1' });
+  await seed('admin/guru', { margin: 65 });
   guru = as('guru1');
   other = as('guru2');
   guest = as(null);
@@ -94,11 +99,11 @@ test('a guest reads no guru and no student', { skip }, async () => {
 });
 
 test('nobody adds, pays off, edits or removes a student from the browser', { skip }, async () => {
-  await denied(setDoc(doc(guru, 'guruStudents/new'), { uid: 'guru1', name: 'Free', kitStatus: 'pending' }), 'add without paying');
-  await denied(updateDoc(doc(guru, 'guruStudents/s1'), { kitStatus: 'paid' }), 'mark the kit paid');
+  await denied(setDoc(doc(guru, 'guruStudents/new'), { uid: 'guru1', name: 'Free', stage: 'enrolled' }), 'add without paying');
+  await denied(updateDoc(doc(guru, 'guruStudents/s1'), { stage: 'registered' }), 'register without paying');
   await denied(deleteDoc(doc(guru, 'guruStudents/s1')), 'remove');
   await denied(setDoc(doc(guru, 'gurus/guru1'), { uid: 'guru1', name: 'X' }), 'profile');
-  await denied(updateDoc(doc(admin, 'guruStudents/s1'), { kitStatus: 'paid' }), 'the admin too: server only');
+  await denied(updateDoc(doc(admin, 'guruStudents/s1'), { stage: 'registered' }), 'the admin too: server only');
 });
 
 test('a started, unpaid admission is server-only', { skip }, async () => {
@@ -115,8 +120,34 @@ test('the admin reads everything and alone sets the admission fee', { skip }, as
   assert.equal((await getDoc(doc(guru, 'siteSettings/guruPortal'))).data()?.admissionFee, 200);
 });
 
-test('an order may name its students but never claim their kits are linked', { skip }, async () => {
+test('a guru reads only their own bills and never the margin split', { skip }, async () => {
+  assert.equal((await getDoc(doc(guru, 'guruBills/b1'))).exists(), true);
+  assert.equal((await getDocs(query(collection(guru, 'guruBills'), where('uid', '==', 'guru1')))).size, 1);
+  await denied(getDoc(doc(other, 'guruBills/b1')), "another guru's bill");
+  await denied(getDocs(collection(guru, 'guruBills')), 'every bill');
+  await denied(setDoc(doc(guru, 'guruBills/b2'), { uid: 'guru1' }), 'a made-up bill');
+  await denied(getDoc(doc(guru, 'guruPurchases/p1')), 'the split');
+  await denied(getDocs(query(collection(guru, 'guruPurchases'), where('uid', '==', 'guru1'))), 'the splits');
+  await denied(setDoc(doc(guru, 'guruPurchases/p2'), { uid: 'guru1' }), 'a made-up purchase');
+  await denied(getDoc(doc(guru, 'admin/guru')), 'the margin');
+  await denied(getDoc(doc(guru, 'guruCounters/bills')), 'the bill counter');
+  assert.equal((await getDocs(collection(admin, 'guruPurchases'))).size, 1);
+  assert.equal((await getDocs(collection(admin, 'guruBills'))).size, 1);
+});
+
+test('schemes are seen by academies only and made by the admin only', { skip }, async () => {
+  assert.equal((await getDocs(collection(guru, 'guruSchemes'))).size, 1);
+  await denied(getDocs(collection(other, 'guruSchemes')), 'an ordinary customer');
+  await denied(getDocs(collection(guest, 'guruSchemes')), 'a guest');
+  await denied(setDoc(doc(guru, 'guruSchemes/s2'), { name: '1+9', active: true }), 'guru makes a scheme');
+  await setDoc(doc(admin, 'guruSchemes/s2'), { name: '1+1', active: false });
+  await deleteDoc(doc(admin, 'guruSchemes/s2'));
+  await setDoc(doc(admin, 'admin/guru'), { margin: 60 });
+});
+
+test('an order never claims a Guru Portal purchase from the browser', { skip }, async () => {
   const order = { userId: 'guru1', status: 'pending', paymentStatus: 'pending', items: [], total: 900, createdAt: serverTimestamp() };
-  await setDoc(doc(guru, 'orders/g-ok'), { ...order, guruStudentIds: ['s1'] });
-  await denied(setDoc(doc(guru, 'orders/g-bad'), { ...order, guruStudentIds: ['s1'], guruKitsLinked: ['s1'] }), 'forged link');
+  await setDoc(doc(guru, 'orders/g-ok'), order);
+  await denied(setDoc(doc(guru, 'orders/g-bad'), { ...order, guruPurchaseId: 'p1' }), 'forged link');
+  await denied(setDoc(doc(guru, 'orders/g-bad2'), { ...order, guruKit: { freeKits: 9 } }), 'forged free kits');
 });

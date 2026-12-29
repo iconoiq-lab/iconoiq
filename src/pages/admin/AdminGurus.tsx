@@ -1,17 +1,20 @@
 // ============================================
-// ADMIN > GURUS & STUDENTS: every student the academy teachers registered, how
-// much each teacher has purchased, and the admission fee. Payments are recorded
-// by the server (api/notify-order.ts, action 'guru').
+// ADMIN > GURU ACADEMIES: the academies' logins, their students, purchases and
+// bills, the schemes, and the registration fee, tax and margin. Payments and
+// logins are recorded by the server (api/notify-order.ts, action 'guru').
 // ============================================
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { BookOpen, CircleCheck, Clock, IndianRupee, Pencil, Search, Settings, Trash2, Users } from 'lucide-react';
+import { BookOpen, Clock, Gift, IndianRupee, Pencil, Receipt, Settings, Trash2, Users } from 'lucide-react';
+import { Academies, type AcademyTotals, type CodeInfo } from '@/components/admin/gurus/Academies';
+import { Purchases, Schemes } from '@/components/admin/gurus/PurchasesAndSchemes';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { StatCard } from '@/components/admin/StatCard';
 import { EmptyState } from '@/components/EmptyState';
-import { EditStudentDialog, Field } from '@/components/guru/GuruForms';
+import { StageBadge } from '@/components/guru/GuruEnrollment';
+import { EditStudentDialog, Field, focusFirstError, matches, SearchBox, type FormErrors } from '@/components/guru/GuruForms';
 import { TableSkeleton } from '@/components/skeletons';
 import {
   AlertDialog,
@@ -25,101 +28,166 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
-import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Notice } from '@/components/ui/notice';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { StatusBadge } from '@/components/ui/status-badge';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useActiveProducts } from '@/hooks/useActiveProducts';
 import { describeError } from '@/lib/errorMessage';
 import { formatDate, formatINR, formatNumber, plural } from '@/lib/format';
-import { guruPurchases } from '@/lib/guruTotals';
-import { removeGuruStudent, saveGuruFee, subscribeGuruFee, subscribeGurus, subscribeGuruStudents, type GuruProfile, type GuruStudent } from '@/services/guruService';
-import { subscribeToAllOrders, type Order } from '@/services/orderService';
+import type { GuruScheme } from '@/lib/guru';
+import {
+  GURU_MARGIN,
+  removeGuruStudent,
+  saveGuruFeeSettings,
+  saveGuruMargin,
+  subscribeGuruAcademies,
+  subscribeGuruBills,
+  subscribeGuruFeeSettings,
+  subscribeGuruMargin,
+  subscribeGuruSchemes,
+  subscribeGuruSplits,
+  subscribeGuruStudents,
+  type GuruAcademy,
+  type GuruBill,
+  type GuruFeeSettings,
+  type GuruSplit,
+  type GuruStudent,
+} from '@/services/guruService';
+import { loadPartnerSettings, subscribePartners, type PartnerRecord } from '@/services/partnerService';
+import { partnerRate, partnerDiscountPercent, type PartnerSettings } from '@/lib/partner';
 
-type Tab = 'students' | 'gurus' | 'fee';
-const TABS: Tab[] = ['students', 'gurus', 'fee'];
+type Tab = 'academies' | 'students' | 'purchases' | 'schemes' | 'settings';
+const TABS: Array<[Tab, string, typeof Users]> = [
+  ['academies', 'Academies', BookOpen],
+  ['students', 'Students', Users],
+  ['purchases', 'Purchases', Receipt],
+  ['schemes', 'Schemes', Gift],
+  ['settings', 'Settings', Settings],
+];
 
 export default function AdminGurus() {
   const [params, setParams] = useSearchParams();
-  const asked = params.get('tab') as Tab | null;
-  const tab: Tab = asked && TABS.includes(asked) ? asked : 'students';
+  const tab = TABS.find(([id]) => id === params.get('tab'))?.[0] ?? 'academies';
   const guru = params.get('guru') || 'all';
-  const [gurus, setGurus] = useState<GuruProfile[] | null>(null);
+  const [academies, setAcademies] = useState<GuruAcademy[] | null>(null);
   const [students, setStudents] = useState<GuruStudent[] | null>(null);
-  const [orders, setOrders] = useState<Order[] | null>(null);
+  const [bills, setBills] = useState<GuruBill[] | null>(null);
+  const [splits, setSplits] = useState<Map<string, GuruSplit>>(new Map());
+  const [schemes, setSchemes] = useState<GuruScheme[] | null>(null);
+  const [partners, setPartners] = useState<PartnerRecord[]>([]);
+  const [partnerSettings, setPartnerSettings] = useState<PartnerSettings | null>(null);
+  const [margin, setMargin] = useState(GURU_MARGIN);
   const [error, setError] = useState('');
 
   useEffect(() => {
     const fail = (e: Error) => setError(describeError(e));
-    const offs = [subscribeGurus(setGurus, fail), subscribeGuruStudents(null, setStudents, fail), subscribeToAllOrders(setOrders, fail)];
+    loadPartnerSettings().then(setPartnerSettings).catch(fail);
+    const offs = [
+      subscribeGuruAcademies(setAcademies, fail),
+      subscribeGuruStudents(null, setStudents, fail),
+      subscribeGuruBills(null, setBills, fail),
+      subscribeGuruSplits(setSplits, fail),
+      subscribeGuruSchemes(setSchemes, fail),
+      subscribePartners(setPartners, fail),
+      subscribeGuruMargin(setMargin, fail),
+    ];
     return () => offs.forEach((off) => off());
   }, []);
 
   const go = (next: { tab?: Tab; guru?: string }) => {
     const p: Record<string, string> = {};
-    if (next.tab && next.tab !== 'students') p.tab = next.tab;
+    if (next.tab && next.tab !== 'academies') p.tab = next.tab;
     if (next.guru && next.guru !== 'all') p.guru = next.guru;
     setParams(p, { replace: true });
   };
-  const bought = useMemo(() => guruPurchases(orders ?? []), [orders]);
-  const ready = gurus && students && orders;
+
+  const codes = useMemo<CodeInfo[]>(
+    () =>
+      partnerSettings
+        ? partners
+            .filter((p) => p.status === 'approved' && p.code)
+            .map((p) => ({
+              code: p.code,
+              name: p.name,
+              guruPercent: p.customerPercent || partnerDiscountPercent(false, 'silver', partnerSettings),
+              partnerPercent: p.commissionPercent || partnerRate(p.tierOverride ?? p.tier, partnerSettings),
+            }))
+            .sort((a, b) => a.code.localeCompare(b.code))
+        : [],
+    [partners, partnerSettings],
+  );
+  const totals = useMemo(() => {
+    const map = new Map<string, AcademyTotals>();
+    const of = (uid: string) => {
+      if (!map.has(uid)) map.set(uid, { enrolled: 0, registered: 0, fees: 0, kits: 0, purchased: 0 });
+      return map.get(uid)!;
+    };
+    for (const s of students ?? []) {
+      of(s.uid).enrolled++;
+      if (s.registered) of(s.uid).registered++;
+    }
+    for (const b of bills ?? []) {
+      if (b.cancelled) continue;
+      if (b.type === 'registration') of(b.uid).fees += b.total;
+      else {
+        of(b.uid).kits += b.paidKits + b.freeKits;
+        of(b.uid).purchased += b.total;
+      }
+    }
+    return map;
+  }, [students, bills]);
+
+  const paid = (type: GuruBill['type']) => (bills ?? []).reduce((t, b) => t + (b.type === type && !b.cancelled ? b.total : 0), 0);
+  const ready = academies && students && bills && schemes && partnerSettings;
 
   return (
     <div>
-      <AdminPageHeader title="Gurus & students" description="Students registered by academy teachers in the Guru Portal, and what each teacher has purchased." />
+      <AdminPageHeader title="Guru academies" description="Make the academy logins, and see their students, purchases and schemes." />
       {error && <Notice tone="danger" title="Couldn't load this page" className="mb-6">{error}</Notice>}
-      {ready && (
-        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatCard label="Students" value={formatNumber(students.length)} icon={Users} />
-          <StatCard label="Admission fees" value={formatINR(students.reduce((t, s) => t + s.admissionFee, 0))} icon={IndianRupee} />
-          <StatCard label="Course kits pending" value={formatNumber(students.filter((s) => !s.kitPaid).length)} icon={Clock} />
-          <StatCard label="Purchased by gurus" value={formatINR(gurus.reduce((t, g) => t + (bought.get(g.uid)?.total ?? 0), 0))} icon={BookOpen} />
-        </div>
+      {!ready ? (
+        !error && <TableSkeleton />
+      ) : (
+        <>
+          <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard label="Registered students" value={formatNumber(students.filter((s) => s.registered).length)} subtitle={`${formatNumber(students.length)} enrolled in all`} icon={Users} />
+            <StatCard label="Course purchase pending" value={formatNumber(students.filter((s) => s.registered && !s.courses.length).length)} icon={Clock} />
+            <StatCard label="Registration fees" value={formatINR(paid('registration'))} icon={IndianRupee} />
+            <StatCard label="Course purchases" value={formatINR(paid('course'))} icon={BookOpen} />
+          </div>
+          <Tabs value={tab} onValueChange={(v) => go({ tab: v as Tab })}>
+            <TabsList className="mb-6 w-full justify-start overflow-x-auto sm:w-auto">
+              {TABS.map(([id, label, Icon]) => (
+                <TabsTrigger key={id} value={id} className="flex-1 gap-1.5 px-1.5 text-xs sm:flex-none sm:px-3 sm:text-sm"><Icon className="hidden size-4 sm:block" aria-hidden="true" /> {label}</TabsTrigger>
+              ))}
+            </TabsList>
+            <TabsContent value="academies" className="mt-0"><Academies academies={academies} codes={codes} margin={margin} totals={totals} onStudents={(uid) => go({ tab: 'students', guru: uid })} /></TabsContent>
+            <TabsContent value="students" className="mt-0"><StudentList students={students} academies={academies} guru={guru} onGuru={(g) => go({ tab: 'students', guru: g })} /></TabsContent>
+            <TabsContent value="purchases" className="mt-0"><Purchases bills={bills} splits={splits} /></TabsContent>
+            <TabsContent value="schemes" className="mt-0"><Schemes schemes={schemes} /></TabsContent>
+            <TabsContent value="settings" className="mt-0"><SettingsForm margin={margin} /></TabsContent>
+          </Tabs>
+        </>
       )}
-      <Tabs value={tab} onValueChange={(v) => go({ tab: v as Tab })}>
-        <TabsList className="mb-6 w-full justify-start overflow-x-auto sm:w-auto">
-          <TabsTrigger value="students" className="gap-1.5"><Users className="size-4" aria-hidden="true" /> Students</TabsTrigger>
-          <TabsTrigger value="gurus" className="gap-1.5"><BookOpen className="size-4" aria-hidden="true" /> Gurus</TabsTrigger>
-          <TabsTrigger value="fee" className="gap-1.5"><Settings className="size-4" aria-hidden="true" /> Admission fee</TabsTrigger>
-        </TabsList>
-        <TabsContent value="students" className="mt-0">
-          {ready ? <StudentList students={students} gurus={gurus} guru={guru} onGuru={(g) => go({ guru: g })} /> : !error && <TableSkeleton />}
-        </TabsContent>
-        <TabsContent value="gurus" className="mt-0">
-          {ready ? <GuruList gurus={gurus} students={students} bought={bought} onOpen={(g) => go({ guru: g })} /> : !error && <TableSkeleton />}
-        </TabsContent>
-        <TabsContent value="fee" className="mt-0"><FeeForm /></TabsContent>
-      </Tabs>
     </div>
   );
 }
 
-const KitBadge = ({ paid }: { paid: boolean }) =>
-  paid ? <StatusBadge tone="success" icon={CircleCheck} label="Paid" /> : <StatusBadge tone="warning" icon={Clock} label="Pending" />;
+type Stage = 'all' | 'enrolled' | 'pending' | 'course';
+const stageOf = (s: GuruStudent): Stage => (!s.registered ? 'enrolled' : s.courses.length ? 'course' : 'pending');
 
-function StudentList({ students, gurus, guru, onGuru }: { students: GuruStudent[]; gurus: GuruProfile[]; guru: string; onGuru: (uid: string) => void }) {
-  const kits = useActiveProducts() ?? [];
-  const [kit, setKit] = useState<'all' | 'pending' | 'paid'>('all');
+function StudentList({ students, academies, guru, onGuru }: { students: GuruStudent[]; academies: GuruAcademy[]; guru: string; onGuru: (uid: string) => void }) {
+  const [stage, setStage] = useState<Stage>('all');
   const [search, setSearch] = useState('');
   const [edit, setEdit] = useState<GuruStudent | null>(null);
   const [remove, setRemove] = useState<GuruStudent | null>(null);
   const [busy, setBusy] = useState(false);
-  const teacher = useMemo(() => new Map(gurus.map((g) => [g.uid, g])), [gurus]);
-
-  if (students.length === 0) {
-    return <EmptyState icon={Users} as="h2" title="No students yet" description="A student shows up here as soon as a teacher pays the admission fee in the Guru Portal." />;
-  }
-  const q = search.trim().toLowerCase();
+  const byUid = useMemo(() => new Map(academies.map((a) => [a.uid, a])), [academies]);
+  if (students.length === 0) return <EmptyState icon={Users} as="h2" title="No students yet" description="Students show here as soon as an academy enrolls them." />;
   const rows = students.filter((s) => {
-    const g = teacher.get(s.uid);
-    return (
-      (guru === 'all' || s.uid === guru) &&
-      (kit === 'all' || (kit === 'paid') === s.kitPaid) &&
-      (!q || `${s.name} ${s.guruName} ${s.parentPhone} ${s.parentEmail} ${s.productName} ${g?.name ?? ''} ${g?.academy ?? ''}`.toLowerCase().includes(q))
-    );
+    const a = byUid.get(s.uid);
+    return (guru === 'all' || s.uid === guru) && (stage === 'all' || stageOf(s) === stage) && matches(search, s.name, s.studentNo, s.parentName, s.phone, s.email, a?.academy ?? '', a?.name ?? '', ...s.courses.map((c) => c.name));
   });
 
   const confirmRemove = async () => {
@@ -135,105 +203,62 @@ function StudentList({ students, gurus, guru, onGuru }: { students: GuruStudent[
       setBusy(false);
     }
   };
-  const actions = (s: GuruStudent) => (
-    <div className="flex justify-end gap-1">
-      <IconButton size="sm" label={`Edit ${s.name}`} onClick={() => setEdit(s)}><Pencil /></IconButton>
-      {!s.kitPaid && <IconButton size="sm" label={`Remove ${s.name}`} onClick={() => setRemove(s)}><Trash2 /></IconButton>}
-    </div>
-  );
 
   return (
     <>
-      <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_14rem_12rem]">
-        <div className="relative">
-          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input aria-label="Search students" placeholder="Search student, parent phone, course" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
-        </div>
-        <Select value={guru} onValueChange={onGuru}>
-          <SelectTrigger aria-label="Teacher"><SelectValue /></SelectTrigger>
+      <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_14rem_13rem]">
+        <SearchBox value={search} onChange={setSearch} placeholder="Search student, ID, parent or course" />
+        <Select value={byUid.has(guru) ? guru : 'all'} onValueChange={onGuru}>
+          <SelectTrigger aria-label="Academy"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All teachers</SelectItem>
-            {gurus.map((g) => <SelectItem key={g.uid} value={g.uid}>{g.name} · {g.academy}</SelectItem>)}
+            <SelectItem value="all">All academies</SelectItem>
+            {academies.map((a) => <SelectItem key={a.uid} value={a.uid}>{a.academy}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={kit} onValueChange={(v) => setKit(v as typeof kit)}>
-          <SelectTrigger aria-label="Course kit fee"><SelectValue /></SelectTrigger>
+        <Select value={stage} onValueChange={(v) => setStage(v as Stage)}>
+          <SelectTrigger aria-label="Stage"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Kit fee: all</SelectItem>
-            <SelectItem value="pending">Kit fee pending</SelectItem>
-            <SelectItem value="paid">Kit fee paid</SelectItem>
+            <SelectItem value="all">All stages</SelectItem>
+            <SelectItem value="enrolled">Enrolled only</SelectItem>
+            <SelectItem value="pending">Course pending</SelectItem>
+            <SelectItem value="course">Course purchased</SelectItem>
           </SelectContent>
         </Select>
       </div>
       <p className="mb-3 text-sm text-muted-foreground" aria-live="polite">{plural(rows.length, 'student')}</p>
-
-      {/* Phones and tablets: one card per student. */}
-      <ul className="grid gap-3 sm:grid-cols-2 xl:hidden">
+      <ul className="divide-y divide-border rounded-card border border-border bg-card">
         {rows.map((s) => {
-          const g = teacher.get(s.uid);
+          const a = byUid.get(s.uid);
           return (
-            <li key={s.id} className="rounded-card border border-border bg-card p-4">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="break-words font-semibold text-foreground">{s.name} <span className="text-sm font-normal text-muted-foreground">· {s.age} yrs</span></p>
-                  <p className="text-sm text-foreground">{s.productName}</p>
+            <li key={s.id} className="flex items-start gap-3 p-4 sm:px-6">
+              <div className="grid min-w-0 flex-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
+                <div>
+                  <p className="break-words text-base font-semibold text-foreground">{s.name} <span className="text-sm font-normal text-muted-foreground">· {s.age} yrs</span></p>
+                  <p className="text-xs tabular-nums text-muted-foreground">{s.studentNo} · {formatDate(new Date(s.createdAtMs))}</p>
                 </div>
-                {actions(s)}
+                <p className="text-foreground [overflow-wrap:anywhere]">Parent: {s.parentName}<span className="block tabular-nums text-muted-foreground">{s.phone}</span><span className="block text-muted-foreground">{s.email}</span></p>
+                <p className="break-words text-foreground">{a?.academy}<span className="block text-muted-foreground">Guru: {a?.name}</span></p>
+                <div>
+                  <StageBadge registered={s.registered} />
+                  {s.registered && <p className="mt-1 break-words text-muted-foreground">{s.courses.length ? s.courses.map((c) => `${c.name}${c.free ? ' (free)' : ''}`).join(', ') : 'Course purchase pending'}</p>}
+                </div>
               </div>
-              <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-                <div><dt className="text-xs text-muted-foreground">Parent</dt><dd className="break-words text-foreground">{s.parentPhone}<span className="block break-all text-xs text-muted-foreground">{s.parentEmail}</span></dd></div>
-                <div><dt className="text-xs text-muted-foreground">Guru</dt><dd className="break-words text-foreground">{s.guruName}<span className="block text-xs text-muted-foreground">{g?.academy}</span></dd></div>
-                <div><dt className="mb-1 text-xs text-muted-foreground">Admission fee</dt><dd><StatusBadge tone="success" icon={CircleCheck} label={`Paid ${formatINR(s.admissionFee)}`} /></dd></div>
-                <div><dt className="mb-1 text-xs text-muted-foreground">Course kit fee</dt><dd><KitBadge paid={s.kitPaid} /></dd></div>
-              </dl>
-              <p className="mt-3 text-xs text-muted-foreground">Registered {formatDate(new Date(s.createdAtMs))}</p>
+              <div className="flex shrink-0 justify-end sm:w-20">
+                <IconButton size="sm" label={`Edit ${s.name}`} onClick={() => setEdit(s)}><Pencil /></IconButton>
+                {!s.courses.length && <IconButton size="sm" label={`Remove ${s.name}`} onClick={() => setRemove(s)}><Trash2 /></IconButton>}
+              </div>
             </li>
           );
         })}
       </ul>
-
-      <div className="hidden overflow-x-auto rounded-card border border-border bg-card xl:block">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Student</TableHead>
-              <TableHead>Parent</TableHead>
-              <TableHead>Guru</TableHead>
-              <TableHead>Course kit</TableHead>
-              <TableHead>Admission fee</TableHead>
-              <TableHead>Course kit fee</TableHead>
-              <TableHead>Registered</TableHead>
-              <TableHead><span className="sr-only">Actions</span></TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((s) => {
-              const g = teacher.get(s.uid);
-              return (
-                <TableRow key={s.id}>
-                  <TableCell className="font-medium text-foreground">{s.name}<span className="block text-xs font-normal text-muted-foreground">{s.age} yrs</span></TableCell>
-                  <TableCell className="tabular-nums">{s.parentPhone}<span className="block text-xs text-muted-foreground">{s.parentEmail}</span></TableCell>
-                  <TableCell>{s.guruName}<span className="block text-xs text-muted-foreground">{g ? `${g.academy} · ${g.name}` : ''}</span></TableCell>
-                  <TableCell className="max-w-56">{s.productName}</TableCell>
-                  <TableCell><StatusBadge tone="success" icon={CircleCheck} label={`Paid ${formatINR(s.admissionFee)}`} /></TableCell>
-                  <TableCell><KitBadge paid={s.kitPaid} /></TableCell>
-                  <TableCell className="whitespace-nowrap tabular-nums">{formatDate(new Date(s.createdAtMs))}</TableCell>
-                  <TableCell>{actions(s)}</TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </div>
       {rows.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No students match these filters.</p>}
-
-      {edit && <EditStudentDialog student={edit} kits={kits} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); toast.success('Student saved'); }} />}
+      {edit && <EditStudentDialog student={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); toast.success('Student saved'); }} />}
       <AlertDialog open={!!remove} onOpenChange={(o) => !o && !busy && setRemove(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Remove {remove?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              The student leaves the lists here and in the teacher's portal. The admission fee is not refunded by this: refund it in Razorpay if you need to.
+              The student leaves the lists here and in the academy's portal.{remove?.registered && ' The registration fee is not refunded by this: refund it in Razorpay if you need to.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -246,65 +271,59 @@ function StudentList({ students, gurus, guru, onGuru }: { students: GuruStudent[
   );
 }
 
-function GuruList({ gurus, students, bought, onOpen }: { gurus: GuruProfile[]; students: GuruStudent[]; bought: Map<string, { orders: number; total: number }>; onOpen: (uid: string) => void }) {
-  if (gurus.length === 0) {
-    return <EmptyState icon={BookOpen} as="h2" title="No gurus yet" description="Teachers sign up themselves on the Guru Portal page (/guru)." />;
-  }
-  const rows = gurus
-    .map((g) => {
-      const mine = students.filter((s) => s.uid === g.uid);
-      return { g, count: mine.length, fees: mine.reduce((t, s) => t + s.admissionFee, 0), pending: mine.filter((s) => !s.kitPaid).length, ...(bought.get(g.uid) ?? { orders: 0, total: 0 }) };
-    })
-    .sort((a, b) => b.total - a.total || b.count - a.count);
-  return (
-    <ul className="divide-y divide-border rounded-card border border-border bg-card">
-      {rows.map(({ g, count, fees, pending, orders, total }) => (
-        <li key={g.uid} className="flex flex-wrap items-center gap-x-8 gap-y-3 p-4 sm:px-6">
-          <div className="min-w-0 flex-1 basis-56">
-            <p className="break-words font-semibold text-foreground">{g.name}</p>
-            <p className="break-words text-sm text-muted-foreground">{g.academy}, {g.city}</p>
-            <p className="text-sm tabular-nums text-muted-foreground">{g.phone}{g.partnerCode && <> · Code <span className="font-medium text-foreground">{g.partnerCode}</span></>}</p>
-          </div>
-          <dl className="grid w-full grid-cols-2 gap-x-6 gap-y-3 text-sm tabular-nums sm:w-auto sm:grid-cols-4">
-            <div><dt className="text-xs text-muted-foreground">Students</dt><dd className="font-medium text-foreground">{count}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Admission fees</dt><dd className="font-medium text-foreground">{formatINR(fees)}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Kits pending</dt><dd className="font-medium text-foreground">{pending}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">Purchased</dt><dd className="font-semibold text-foreground">{formatINR(total)}<span className="block text-xs font-normal text-muted-foreground">{plural(orders, 'order')}</span></dd></div>
-          </dl>
-          <Button size="sm" variant="outline" onClick={() => onOpen(g.uid)} disabled={count === 0} aria-label={`Students of ${g.name}`}>Students</Button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function FeeForm() {
-  const [saved, setSaved] = useState<number | null>(null);
-  const [value, setValue] = useState('');
-  const [error, setError] = useState('');
+function SettingsForm({ margin }: { margin: number }) {
+  const taxId = useId();
+  const [saved, setSaved] = useState<GuruFeeSettings | null>(null);
+  const [f, setF] = useState({ fee: '', taxOn: false, tax: '', margin: String(margin) });
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => subscribeGuruFee((f) => { setSaved(f); setValue(String(f)); }), []);
+  useEffect(
+    () => subscribeGuruFeeSettings((s) => { setSaved(s); setF((x) => ({ ...x, fee: String(s.admissionFee), taxOn: s.taxOn, tax: s.taxPercent ? String(s.taxPercent) : '' })); }, (e) => setProblem(describeError(e))),
+    [],
+  );
+  useEffect(() => setF((x) => ({ ...x, margin: String(margin) })), [margin]);
+  const decimal = (v: string) => v.replace(/[^\d.]/g, '').slice(0, 5);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const n = Number(value);
-    if (!Number.isInteger(n) || n < 1 || n > 10000) return setError('Enter a whole amount from 1 to 10,000.');
-    setError('');
+    const el = e.currentTarget;
+    const fee = Number(f.fee);
+    const tax = Number(f.tax) || 0;
+    const share = Number(f.margin);
+    const found: FormErrors = {};
+    if (!Number.isInteger(fee) || fee < 1 || fee > 10000) found.fee = 'Enter a whole amount from 1 to 10,000.';
+    if (f.taxOn && !(tax > 0 && tax <= 90)) found.tax = 'Enter the tax percentage.';
+    if (!(share > 0 && share <= 95)) found.margin = 'Enter the margin, above 0 and up to 95.';
+    setErrors(found);
+    setProblem('');
+    if (Object.keys(found).length) return focusFirstError(el);
     setBusy(true);
     try {
-      await saveGuruFee(n);
-      toast.success('Admission fee saved');
+      await Promise.all([saveGuruFeeSettings({ admissionFee: fee, taxOn: f.taxOn, taxPercent: tax }), saveGuruMargin(share)]);
+      toast.success('Settings saved');
     } catch (err) {
-      setError(describeError(err));
+      setProblem(describeError(err));
     } finally {
       setBusy(false);
     }
   };
-  if (saved === null) return <TableSkeleton />;
+  if (!saved) return problem ? <Notice tone="danger">{problem}</Notice> : <TableSkeleton />;
   return (
-    <form onSubmit={submit} noValidate className="max-w-md rounded-card border border-border bg-card p-4 shadow-sm sm:p-6">
-      <Field label="Admission fee per student (₹)" value={value} onChange={(v) => setValue(v.replace(/\D/g, '').slice(0, 5))} error={error} inputMode="numeric" hint="Used for new registrations. Students already registered keep what they paid." />
-      <Button type="submit" className="mt-4" disabled={busy || value === String(saved)}>{busy && <Spinner />} Save</Button>
+    <form onSubmit={submit} noValidate className="max-w-xl space-y-6 rounded-card border border-border bg-card p-4 shadow-sm sm:p-6">
+      <Field label="Registration fee per student (₹)" value={f.fee} onChange={(v) => setF({ ...f, fee: v.replace(/\D/g, '').slice(0, 5) })} error={errors.fee} inputMode="numeric" hint="Used for new registrations." />
+      <div className="border-t border-border pt-5">
+        <div className="flex items-center justify-between gap-4">
+          <div><Label htmlFor={taxId}>Add tax to the registration fee</Label><p className="mt-0.5 text-xs text-muted-foreground">When it is off, the Guru pays only the fee.</p></div>
+          <Switch id={taxId} checked={f.taxOn} onCheckedChange={(taxOn) => setF({ ...f, taxOn })} />
+        </div>
+        {f.taxOn && <Field className="mt-4" label="Tax %" value={f.tax} onChange={(v) => setF({ ...f, tax: decimal(v) })} error={errors.tax} inputMode="decimal" />}
+      </div>
+      <div className="border-t border-border pt-5">
+        <Field label="Overall margin per course %" value={f.margin} onChange={(v) => setF({ ...f, margin: decimal(v) })} error={errors.margin} inputMode="decimal" hint="For your own check: Guru + commission partner together should not be more than this. Gurus and partners never see it." />
+      </div>
+      {problem && <Notice tone="danger" compact>{problem}</Notice>}
+      <Button type="submit" disabled={busy}>{busy && <Spinner />} Save</Button>
     </form>
   );
 }

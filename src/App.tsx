@@ -54,6 +54,7 @@ const DealerProgramme = lazy(() => import("./pages/DealerProgramme"));
 const PartnerArea = lazy(() => import("./pages/PartnerArea"));
 const PartnerLogin = lazy(() => import("./pages/PartnerLogin"));
 const GuruPortal = lazy(() => import("./pages/GuruPortal"));
+const GuruBill = lazy(() => import("./pages/GuruBill"));
 const SecurityPage = lazy(() => import("./pages/SecurityPage"));
 const GiftScratch = lazy(() => import("./pages/GiftScratch"));
 const PlayWin = lazy(() => import("./pages/PlayWin"));
@@ -297,8 +298,14 @@ const App = () => {
                   <PartnerLogin />
                 </FeatureGate>
               } />
-              {/* Academy teachers: guests see what it is and sign in. */}
-              <Route path="/guru" element={
+              {/* A Guru Portal bill, for the academy and the admin. */}
+              <Route path="/guru/bill/:id" element={
+                <FeatureGate feature="guruPortal">
+                  <GuruBill />
+                </FeatureGate>
+              } />
+              {/* Academy teachers: their own login, then the portal and its sections. */}
+              <Route path="/guru/*" element={
                 <FeatureGate feature="guruPortal">
                   <GuruPortal />
                 </FeatureGate>

@@ -1,96 +1,229 @@
-import { collection, doc, onSnapshot, query, setDoc, where, type DocumentData } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, type DocumentData } from 'firebase/firestore';
 import { db } from '@/config/firebase';
 import { BRAND } from '@/config/brand';
-import { guruAdmissionFee } from '@/lib/guru';
+import { guruFees, guruScheme, type GuruAcademyDetails, type GuruFees, type GuruScheme } from '@/lib/guru';
 import { checkoutColor } from '@/lib/lookTokens';
 import { loadRazorpayScript, PaymentCancelledError } from '@/services/razorpayService';
 import { rewardsAction } from '@/services/rewardsService';
 
 /*
- * Guru Portal data (client voice note 2026-12-24). Everything is written by
- * api/notify-order.ts (action 'guru'); this file reads gurus/<uid> and
- * guruStudents, opens the admission fee payment, and carries the chosen
- * students from the portal to checkout for the course kit fee.
+ * Guru Portal data (client voice notes 2026-12-24 and 2026-12-29). Academies,
+ * students, registrations, purchases and bills are written by
+ * api/notify-order.ts (action 'guru'); this file reads them, asks for changes
+ * and opens the registration payment. Schemes, the fee and the margin are the
+ * admin's own settings, written here.
  */
 
-export interface GuruProfile {
+export interface GuruAcademy extends GuruAcademyDetails {
   uid: string;
-  name: string;
-  academy: string;
-  phone: string;
-  city: string;
-  partnerCode: string;
+  loginId: string;
+  active: boolean;
   createdAtMs: number;
+}
+
+export interface GuruCourse {
+  productId: string;
+  name: string;
+  orderId: string;
+  free: boolean;
 }
 
 export interface GuruStudent {
   id: string;
   uid: string;
+  studentNo: string;
   name: string;
   age: number;
-  parentPhone: string;
-  parentEmail: string;
-  guruName: string;
+  email: string;
+  parentName: string;
+  phone: string;
+  registered: boolean;
+  billId: string;
+  courses: GuruCourse[];
+  createdAtMs: number;
+}
+
+export interface GuruBill {
+  id: string;
+  uid: string;
+  type: 'registration' | 'course';
+  no: string;
+  cancelled: boolean;
+  guru: { academy: string; name: string; loginId: string; phone: string; city: string };
+  students: Array<{ id: string; no: string; name: string }>;
+  freeGiven: Array<{ id: string; no: string; name: string }>;
+  lines: Array<{ label: string; quantity: number; rate: number; amount: number }>;
+  subtotal: number;
+  discount: number;
+  discountPercent: number;
+  discountCode: string;
+  delivery: number;
+  tax: number;
+  taxPercent: number;
+  rewards: number;
+  total: number;
+  paymentId: string;
+  orderId: string;
+  orderNo: string;
   productId: string;
   productName: string;
-  admissionFee: number;
-  kitPaid: boolean;
-  kitOrderId: string;
+  scheme: string;
+  paidKits: number;
+  freeKits: number;
+  kitsToGive: number;
+  gift: string;
+  incentive: { percent: number; amount: number; to: string } | null;
+  paidTwice: string[];
   createdAtMs: number;
+}
+
+/** Who gets what of one purchase: admins only. */
+export interface GuruSplit {
+  guruPercent: number;
+  guruAmount: number;
+  incentivePercent: number;
+  incentiveAmount: number;
+  partnerPercent: number;
+  partnerAmount: number;
+  partnerName: string;
 }
 
 const ms = (v: unknown) =>
   typeof (v as { toMillis?: () => number })?.toMillis === 'function' ? (v as { toMillis: () => number }).toMillis() : 0;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const num = (v: unknown) => Number(v) || 0;
+const list = (v: unknown): DocumentData[] => (Array.isArray(v) ? v : []);
+const people = (v: unknown) => list(v).map((s) => ({ id: str(s.id), no: str(s.no), name: str(s.name) }));
 
-const toProfile = (id: string, d: DocumentData): GuruProfile => ({
+const toAcademy = (id: string, d: DocumentData): GuruAcademy => ({
   uid: id,
-  name: str(d.name),
+  loginId: str(d.loginId),
   academy: str(d.academy),
+  name: str(d.name),
   phone: str(d.phone),
   city: str(d.city),
   partnerCode: str(d.partnerCode),
+  incentiveOn: d.incentiveOn === true,
+  incentivePercent: num(d.incentivePercent),
+  incentiveFor: str(d.incentiveFor),
+  active: d.status === 'active',
   createdAtMs: ms(d.createdAt),
 });
 
 const toStudent = (id: string, d: DocumentData): GuruStudent => ({
   id,
   uid: str(d.uid),
+  studentNo: str(d.studentNo),
   name: str(d.name),
-  age: Number(d.age) || 0,
-  parentPhone: str(d.parentPhone),
-  parentEmail: str(d.parentEmail),
-  guruName: str(d.guruName),
+  age: num(d.age),
+  email: str(d.email),
+  parentName: str(d.parentName),
+  phone: str(d.phone),
+  registered: d.stage === 'registered',
+  billId: str(d.billId),
+  courses: Object.entries((d.courses || {}) as Record<string, DocumentData>)
+    .map(([productId, c]) => ({ productId, name: str(c.name), orderId: str(c.orderId), free: c.free === true, at: ms(c.at) }))
+    .sort((a, b) => a.at - b.at),
+  createdAtMs: ms(d.createdAt),
+});
+
+const toBill = (id: string, d: DocumentData): GuruBill => ({
+  id,
+  uid: str(d.uid),
+  type: d.type === 'course' ? 'course' : 'registration',
+  no: str(d.no),
+  cancelled: d.status === 'cancelled',
+  guru: { academy: str(d.guru?.academy), name: str(d.guru?.name), loginId: str(d.guru?.loginId), phone: str(d.guru?.phone), city: str(d.guru?.city) },
+  students: people(d.students),
+  freeGiven: people(d.freeGiven),
+  lines: list(d.lines).map((l) => ({ label: str(l.label), quantity: num(l.quantity), rate: num(l.rate), amount: num(l.amount) })),
+  subtotal: num(d.subtotal),
+  discount: num(d.discount),
+  discountPercent: num(d.discountPercent),
+  discountCode: str(d.discountCode),
+  delivery: num(d.delivery),
+  tax: num(d.tax),
+  taxPercent: num(d.taxPercent),
+  rewards: num(d.rewards),
+  total: num(d.total),
+  paymentId: str(d.paymentId),
+  orderId: str(d.orderId),
+  orderNo: str(d.orderNo),
   productId: str(d.productId),
   productName: str(d.productName),
-  admissionFee: Number(d.admissionFee) || 0,
-  kitPaid: d.kitStatus === 'paid',
-  kitOrderId: str(d.kitOrderId),
+  scheme: str(d.scheme),
+  paidKits: num(d.paidKits),
+  freeKits: num(d.freeKits),
+  kitsToGive: num(d.kitsToGive),
+  gift: str(d.gift),
+  incentive: d.incentive ? { percent: num(d.incentive.percent), amount: num(d.incentive.amount), to: str(d.incentive.to) } : null,
+  paidTwice: list(d.paidTwice).map(String),
   createdAtMs: ms(d.createdAt),
 });
 
 type Fail = (e: Error) => void;
+const newest = <T extends { createdAtMs: number }>(rows: T[]) => rows.sort((a, b) => b.createdAtMs - a.createdAtMs);
 
-export const subscribeGuruProfile = (uid: string, cb: (p: GuruProfile | null) => void, fail: Fail) =>
-  onSnapshot(doc(db, 'gurus', uid), (s) => cb(s.exists() ? toProfile(s.id, s.data()) : null), fail);
+/** Teacher records of the first portal (no loginId) hang on shop accounts: they are not academies. */
+const isAcademy = (d: Record<string, unknown>) => !!d.loginId && d.status !== 'deleted';
 
-export const subscribeGurus = (cb: (rows: GuruProfile[]) => void, fail: Fail) =>
-  onSnapshot(collection(db, 'gurus'), (s) => cb(s.docs.map((d) => toProfile(d.id, d.data())).sort((a, b) => b.createdAtMs - a.createdAtMs)), fail);
+/** The signed-in academy; null when this account is not one. */
+export const subscribeGuruAcademy = (uid: string, cb: (a: GuruAcademy | null) => void, fail: Fail) =>
+  onSnapshot(doc(db, 'gurus', uid), (s) => cb(s.exists() && isAcademy(s.data()) ? toAcademy(s.id, s.data()) : null), fail);
 
-/** One teacher's students, or every student (admin) without a uid. Newest first; removed ones are left out. */
-export const subscribeGuruStudents = (uid: string | null, cb: (rows: GuruStudent[]) => void, fail: Fail) => {
-  const all = collection(db, 'guruStudents');
-  return onSnapshot(
-    uid ? query(all, where('uid', '==', uid)) : all,
-    (s) => cb(s.docs.filter((d) => d.data().status === 'active').map((d) => toStudent(d.id, d.data())).sort((a, b) => b.createdAtMs - a.createdAtMs)),
+export const subscribeGuruAcademies = (cb: (rows: GuruAcademy[]) => void, fail: Fail) =>
+  onSnapshot(collection(db, 'gurus'), (s) => cb(newest(s.docs.filter((d) => isAcademy(d.data())).map((d) => toAcademy(d.id, d.data())))), fail);
+
+const mine = (name: string, uid: string | null) => (uid ? query(collection(db, name), where('uid', '==', uid)) : collection(db, name));
+
+/** One academy's students, or every student (admin) without a uid. Newest first; removed ones are left out. */
+export const subscribeGuruStudents = (uid: string | null, cb: (rows: GuruStudent[]) => void, fail: Fail) =>
+  onSnapshot(mine('guruStudents', uid), (s) => cb(newest(s.docs.filter((d) => d.data().status === 'active').map((d) => toStudent(d.id, d.data())))), fail);
+
+export const subscribeGuruBills = (uid: string | null, cb: (rows: GuruBill[]) => void, fail: Fail) =>
+  onSnapshot(mine('guruBills', uid), (s) => cb(newest(s.docs.map((d) => toBill(d.id, d.data())))), fail);
+
+export const subscribeGuruBill = (id: string, cb: (b: GuruBill | null) => void, fail: Fail) =>
+  onSnapshot(doc(db, 'guruBills', id), (s) => cb(s.exists() ? toBill(s.id, s.data()) : null), fail);
+
+/** Admin: the margin split of every paid purchase, by order id. */
+export const subscribeGuruSplits = (cb: (rows: Map<string, GuruSplit>) => void, fail: Fail) =>
+  onSnapshot(query(collection(db, 'guruPurchases'), where('status', '==', 'paid')), (s) => cb(new Map(s.docs.map((d) => [str(d.data().orderId), d.data().split as GuruSplit]))), fail);
+
+// ── Schemes and settings ─────────────────────────────────────────────────────
+
+export const subscribeGuruSchemes = (cb: (rows: GuruScheme[]) => void, fail: Fail) =>
+  onSnapshot(
+    collection(db, 'guruSchemes'),
+    (s) => cb(s.docs.map((d) => guruScheme(d.id, d.data())).filter((x): x is GuruScheme => !!x).sort((a, b) => a.buy - b.buy || a.name.localeCompare(b.name))),
     fail,
   );
+export const saveGuruScheme = async ({ id, ...scheme }: GuruScheme) => {
+  if (id) await updateDoc(doc(db, 'guruSchemes', id), { ...scheme, updatedAt: serverTimestamp() });
+  else await addDoc(collection(db, 'guruSchemes'), { ...scheme, createdAt: serverTimestamp() });
 };
+export const deleteGuruScheme = (id: string) => deleteDoc(doc(db, 'guruSchemes', id));
 
+export interface GuruFeeSettings {
+  admissionFee: number;
+  taxOn: boolean;
+  taxPercent: number;
+}
 const feeRef = () => doc(db, 'siteSettings', 'guruPortal');
-export const subscribeGuruFee = (cb: (fee: number) => void) =>
-  onSnapshot(feeRef(), (s) => cb(guruAdmissionFee(s.data()?.admissionFee)), () => cb(guruAdmissionFee(undefined)));
-export const saveGuruFee = (admissionFee: number) => setDoc(feeRef(), { admissionFee }, { merge: true });
+/** What registration costs now. */
+export const subscribeGuruFees = (cb: (fees: GuruFees) => void) => onSnapshot(feeRef(), (s) => cb(guruFees(s.data())), () => cb(guruFees(null)));
+/** Admin: the settings as saved (the tax percentage stays while tax is off). */
+export const subscribeGuruFeeSettings = (cb: (s: GuruFeeSettings) => void, fail: Fail) =>
+  onSnapshot(feeRef(), (s) => cb({ admissionFee: guruFees(s.data()).fee, taxOn: s.data()?.taxOn === true, taxPercent: num(s.data()?.taxPercent) }), fail);
+export const saveGuruFeeSettings = (s: GuruFeeSettings) => setDoc(feeRef(), { ...s }, { merge: true });
+
+/** The overall margin shared per course, in percent. Admins only (admin/guru). */
+export const GURU_MARGIN = 65;
+const marginRef = () => doc(db, 'admin', 'guru');
+export const subscribeGuruMargin = (cb: (margin: number) => void, fail: Fail) => onSnapshot(marginRef(), (s) => cb(num(s.data()?.margin) || GURU_MARGIN), fail);
+export const saveGuruMargin = (margin: number) => setDoc(marginRef(), { margin }, { merge: true });
+
+// ── Server calls ─────────────────────────────────────────────────────────────
 
 /** The server refused some fields of a form; `errors` names them. */
 export class GuruFormError extends Error {
@@ -102,43 +235,66 @@ export class GuruFormError extends Error {
   }
 }
 
-async function call(op: string, payload: Record<string, unknown> = {}): Promise<{ state?: string; waiting?: number; admitted?: boolean; razorpayOrderId?: string; keyId?: string; amount?: number }> {
+interface Reply {
+  state?: string;
+  waiting?: number;
+  registered?: boolean | number;
+  billId?: string;
+  razorpayOrderId?: string;
+  keyId?: string;
+  amount?: number;
+  studentNo?: string;
+}
+async function call(op: string, payload: Record<string, unknown> = {}): Promise<Reply> {
   const r = await rewardsAction({ action: 'guru', op, ...payload });
-  if (r.ok) return r.data;
+  if (r.ok) return r.data as Reply;
   if (r.data?.errors) throw new GuruFormError(r.detail || 'Please correct the marked fields.', r.data.errors as Record<string, string>);
   throw new Error(r.status ? r.detail || 'Something went wrong. Please try again.' : 'Could not reach the server. Check your connection and try again.');
 }
 
-export const saveGuruProfile = (input: Record<string, unknown>) => call('profile', { input });
-export const editGuruStudent = (id: string, input: Record<string, unknown>) => call('edit', { id, input });
+type Input = Record<string, unknown>;
+export const createGuruAcademy = (input: Input, password: string) => call('academy-create', { input, password });
+export const editGuruAcademy = (uid: string, input: Input) => call('academy-edit', { uid, input });
+export const setGuruPassword = (uid: string, password: string) => call('academy-password', { uid, password });
+export const setGuruActive = (uid: string, active: boolean) => call('academy-status', { uid, status: active ? 'active' : 'inactive' });
+export const deleteGuruAcademy = (uid: string) => call('academy-delete', { uid });
+
+export const enrollGuruStudent = async (input: Input) => String((await call('enroll', { input })).studentNo);
+export const editGuruStudent = (id: string, input: Input) => call('edit', { id, input });
 export const removeGuruStudent = (id: string) => call('remove', { id });
+/** Keeps the chosen students, course and scheme for the checkout that follows. */
+export const startGuruCourse = (productId: string, ids: string[], schemeId: string) => call('course', { productId, ids, schemeId });
+export const giveGuruKits = (billId: string, ids: string[]) => call('give', { id: billId, ids });
 /** Finishes payments whose window was closed too early. Returns how many are still being confirmed. */
 export const syncGuruPortal = async (): Promise<number> => Number((await call('sync')).waiting) || 0;
 
+export interface RegistrationResult {
+  /** 'waiting' = the bank has not confirmed yet; opening the portal later finishes it. */
+  state: 'registered' | 'waiting';
+  billId: string;
+}
+
 /** Razorpay has the money; ask our server until it sees it too. */
-async function confirmAdmission(id: string): Promise<'added' | 'waiting'> {
+async function confirmRegistration(billId: string): Promise<RegistrationResult> {
   for (let i = 0; i < 4; i++) {
     if (i) await new Promise((r) => setTimeout(r, 1500));
     try {
-      if ((await call('confirm', { id })).state === 'paid') return 'added';
+      if ((await call('confirm', { id: billId })).state === 'paid') return { state: 'registered', billId };
     } catch {
       // Asked again; opening the portal later also finishes it (syncGuruPortal).
     }
   }
-  return 'waiting';
+  return { state: 'waiting', billId };
 }
 
 /**
- * Register a student: the server checks the details and starts the admission
- * fee, Razorpay's window takes it, and only then the server adds the student.
+ * Register the ticked students: the server starts one payment for all of them,
+ * Razorpay's window takes it, and only then they are registered and billed.
  * Throws PaymentCancelledError when the window is closed without paying.
  */
-export async function payGuruAdmission(
-  input: Record<string, unknown>,
-  prefill: { name?: string; email?: string; contact?: string },
-): Promise<'added' | 'waiting'> {
-  const start = await call('admission', { input });
-  if (start.admitted) return 'added';
+export async function payGuruRegistration(ids: string[], prefill: { name?: string; contact?: string }): Promise<RegistrationResult> {
+  const start = await call('register', { ids });
+  if (start.registered) return { state: 'registered', billId: String(start.billId) };
   await loadRazorpayScript();
   if (!window.Razorpay) throw new Error('Razorpay checkout is unavailable. Please try again.');
   const id = String(start.razorpayOrderId);
@@ -151,7 +307,7 @@ export async function payGuruAdmission(
       currency: 'INR',
       order_id: id,
       name: BRAND.name,
-      description: `Admission fee: ${String(input.name || '').trim()}`.slice(0, 200),
+      description: `Student registration (${ids.length})`,
       image: new URL('/icon-192.png', window.location.origin).href,
       prefill,
       theme: { color: checkoutColor() },
@@ -163,7 +319,7 @@ export async function payGuruAdmission(
       },
       handler: () => {
         paying = true;
-        void confirmAdmission(id).then(resolve);
+        void confirmRegistration(id).then(resolve);
       },
     });
     // The window stays open after a failed attempt, so a retry can still succeed.
@@ -173,45 +329,3 @@ export async function payGuruAdmission(
     rzp.open();
   });
 }
-
-// ── The students a course kit order is for ───────────────────────────────────
-// Kept for this visit between the portal and checkout; checkout saves the ids
-// on the order and the server marks those students paid.
-
-const KITS_KEY = 'iq:guruKits';
-interface KitChoice {
-  uid: string;
-  ids: string[];
-  products: string[];
-}
-
-export const rememberGuruKits = (choice: KitChoice) => {
-  try {
-    sessionStorage.setItem(KITS_KEY, JSON.stringify(choice));
-  } catch {
-    // Private mode: the server then matches the kits to the longest-waiting students.
-  }
-};
-
-export const rememberedGuruKits = (uid: string): KitChoice | null => {
-  try {
-    const c = JSON.parse(sessionStorage.getItem(KITS_KEY) || 'null') as KitChoice | null;
-    return c && c.uid === uid && Array.isArray(c.ids) && c.ids.length ? { ...c, products: c.products || [] } : null;
-  } catch {
-    return null;
-  }
-};
-
-/** The order field for these cart lines, or nothing when none of the chosen kits is in the cart. */
-export const guruOrderFields = (uid: string, lines: Array<{ productId: string }>): { guruStudentIds?: string[] } => {
-  const c = rememberedGuruKits(uid);
-  return c && lines.some((l) => c.products.includes(l.productId)) ? { guruStudentIds: c.ids } : {};
-};
-
-export const forgetGuruKits = () => {
-  try {
-    sessionStorage.removeItem(KITS_KEY);
-  } catch {
-    // Nothing was kept.
-  }
-};

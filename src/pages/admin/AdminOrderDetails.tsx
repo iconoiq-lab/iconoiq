@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ChevronLeft,
   MapPin,
@@ -934,6 +934,22 @@ const AdminOrderDetails = () => {
           {coin.status === 'void'
             ? 'This order was cancelled or returned, so its coin card was taken back.'
             : coin.revealed ? 'The customer has seen it on screen.' : 'The customer has not scratched it on screen yet.'}
+        </Notice>
+      )}
+
+      {/* Bought in the Guru Portal: who it is for and what to pack on top (server-written). */}
+      {order.guruKit && (
+        <Notice
+          tone={order.guruKit.freeKits || order.guruKit.gift ? 'warning' : 'info'}
+          icon={Gift}
+          title={[
+            order.guruKit.freeKits ? `Pack ${order.guruKit.freeKits} more ${order.guruKit.productName} free` : '',
+            order.guruKit.gift ? `Send the gift: ${order.guruKit.gift}` : '',
+          ].filter(Boolean).join('. ') || 'Guru Portal purchase'}
+          action={<Button asChild size="sm" variant="outline"><Link to={`/guru/bill/${order.id}`}>Bill</Link></Button>}
+          className="shadow-sm"
+        >
+          {order.guruKit.academy}, Guru {order.guruKit.guru} ({order.guruKit.loginId}){order.guruKit.scheme && `. Scheme: ${order.guruKit.scheme}`}
         </Notice>
       )}
 

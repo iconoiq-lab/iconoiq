@@ -1,31 +1,29 @@
 // ============================================
-// GURU PORTAL forms: the student's fields (registration, correction, admin
-// correction) and the teacher's own details.
+// GURU PORTAL forms: a labelled field, the student's details (enrollment and
+// corrections, also used by the admin) and the tick list of students.
 // ============================================
 
 import { useId, useState, type FormEvent, type HTMLInputTypeAttribute, type ReactNode } from 'react';
+import { Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Notice } from '@/components/ui/notice';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { describeError } from '@/lib/errorMessage';
-import { formatINR } from '@/lib/format';
-import { checkGuruProfile, checkGuruStudent } from '@/lib/guru';
-import type { Product } from '@/services/productService';
-import { editGuruStudent, GuruFormError, saveGuruProfile, type GuruProfile, type GuruStudent } from '@/services/guruService';
+import { checkGuruStudent, GURU_MAX_STUDENTS } from '@/lib/guru';
+import { editGuruStudent, GuruFormError, type GuruStudent } from '@/services/guruService';
 
 export interface StudentForm {
   name: string;
   age: string;
-  parentPhone: string;
-  parentEmail: string;
-  guruName: string;
-  productId: string;
+  email: string;
+  parentName: string;
+  phone: string;
 }
-export const EMPTY_STUDENT: StudentForm = { name: '', age: '', parentPhone: '', parentEmail: '', guruName: '', productId: '' };
+export const EMPTY_STUDENT: StudentForm = { name: '', age: '', email: '', parentName: '', phone: '' };
 export type FormErrors = Record<string, string | undefined>;
 
 interface FieldProps {
@@ -35,9 +33,11 @@ interface FieldProps {
   error?: string;
   hint?: ReactNode;
   type?: HTMLInputTypeAttribute;
-  inputMode?: 'numeric' | 'tel' | 'email' | 'text';
+  inputMode?: 'numeric' | 'decimal' | 'tel' | 'email' | 'text';
   autoComplete?: string;
   maxLength?: number;
+  readOnly?: boolean;
+  placeholder?: string;
   className?: string;
   inputClassName?: string;
 }
@@ -68,69 +68,24 @@ export function Field({ label, value, onChange, error, hint, className, inputCla
 export const focusFirstError = (form: HTMLFormElement) =>
   requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
 
-export function StudentFields({
-  form,
-  errors,
-  kits,
-  onChange,
-  kitLocked,
-}: {
-  form: StudentForm;
-  errors: FormErrors;
-  kits: Product[];
-  onChange: (patch: Partial<StudentForm>) => void;
-  /** The kit's name when it is already paid and can no longer change. */
-  kitLocked?: string;
-}) {
-  const kitId = useId();
+export function StudentFields({ form, errors, onChange }: { form: StudentForm; errors: FormErrors; onChange: (patch: Partial<StudentForm>) => void }) {
   return (
-    <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-      <Field className="col-span-2 sm:col-span-1" label="Student name" value={form.name} onChange={(name) => onChange({ name })} error={errors.name} maxLength={60} autoComplete="off" />
-      <Field className="col-span-2 sm:col-span-1" label="Age" value={form.age} onChange={(v) => onChange({ age: v.replace(/\D/g, '').slice(0, 2) })} error={errors.age} inputMode="numeric" autoComplete="off" />
-      <Field className="col-span-2 sm:col-span-1" label="Parent phone number" value={form.parentPhone} onChange={(parentPhone) => onChange({ parentPhone })} error={errors.parentPhone} type="tel" inputMode="tel" maxLength={16} autoComplete="off" />
-      <Field className="col-span-2 sm:col-span-1" label="Parent email ID" value={form.parentEmail} onChange={(parentEmail) => onChange({ parentEmail })} error={errors.parentEmail} type="email" inputMode="email" maxLength={120} autoComplete="off" />
-      <Field className="col-span-2" label="Guru name" value={form.guruName} onChange={(guruName) => onChange({ guruName })} error={errors.guruName} hint="The teacher who takes this student's class." maxLength={60} autoComplete="off" />
-      <div className="col-span-2">
-        <Label htmlFor={kitId}>Course kit</Label>
-        {kitLocked ? (
-          <p id={kitId} className="mt-1.5 text-sm text-foreground">{kitLocked} <span className="text-muted-foreground">(paid, cannot change)</span></p>
-        ) : (
-          <>
-            <Select value={form.productId || undefined} onValueChange={(productId) => onChange({ productId })}>
-              <SelectTrigger id={kitId} className="mt-1.5 text-left" aria-invalid={errors.productId ? true : undefined} aria-describedby={errors.productId ? `${kitId}-note` : undefined}>
-                <SelectValue placeholder="Choose the course the student joins" />
-              </SelectTrigger>
-              <SelectContent className="max-w-[calc(100vw-2rem)]">
-                {kits.map((k) => (
-                  <SelectItem key={k.id} value={k.id!}>
-                    {k.name} · {formatINR(k.price)}{(k.inventory?.stock ?? 0) > 0 ? '' : ' · out of stock'}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {errors.productId && <p id={`${kitId}-note`} className="mt-1 text-xs text-destructive">{errors.productId}</p>}
-          </>
-        )}
-      </div>
+    <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
+      <Field label="Student name" value={form.name} onChange={(name) => onChange({ name })} error={errors.name} maxLength={60} autoComplete="off" />
+      <Field label="Age" value={form.age} onChange={(v) => onChange({ age: v.replace(/\D/g, '').slice(0, 2) })} error={errors.age} inputMode="numeric" autoComplete="off" />
+      <Field label="Email ID" value={form.email} onChange={(email) => onChange({ email })} error={errors.email} type="email" inputMode="email" maxLength={120} autoComplete="off" />
+      <Field label="Parent name" value={form.parentName} onChange={(parentName) => onChange({ parentName })} error={errors.parentName} maxLength={60} autoComplete="off" />
+      <Field label="Contact number" value={form.phone} onChange={(phone) => onChange({ phone })} error={errors.phone} type="tel" inputMode="tel" maxLength={16} autoComplete="off" />
     </div>
   );
 }
 
 /** Correct a student. The teacher uses it for their own students, the admin for any. */
-export function EditStudentDialog({ student, kits, onClose, onSaved }: { student: GuruStudent; kits: Product[]; onClose: () => void; onSaved: () => void }) {
-  const [form, setForm] = useState<StudentForm>({
-    name: student.name,
-    age: String(student.age),
-    parentPhone: student.parentPhone,
-    parentEmail: student.parentEmail,
-    guruName: student.guruName,
-    productId: student.productId,
-  });
+export function EditStudentDialog({ student, onClose, onSaved }: { student: GuruStudent; onClose: () => void; onSaved: () => void }) {
+  const [form, setForm] = useState<StudentForm>({ name: student.name, age: String(student.age), email: student.email, parentName: student.parentName, phone: student.phone });
   const [errors, setErrors] = useState<FormErrors>({});
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
-  // A kit that left the shop stays selectable here, so other details can still be corrected.
-  const options = kits.some((k) => k.id === student.productId) ? kits : [{ id: student.productId, name: student.productName, price: 0 } as Product, ...kits];
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -152,13 +107,13 @@ export function EditStudentDialog({ student, kits, onClose, onSaved }: { student
 
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Edit student</DialogTitle>
-          <DialogDescription>Correct the details of {student.name}.</DialogDescription>
+          <DialogDescription>{student.name} · {student.studentNo}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-5">
-          <StudentFields form={form} errors={errors} kits={options} onChange={(p) => setForm((f) => ({ ...f, ...p }))} kitLocked={student.kitPaid ? student.productName : undefined} />
+          <StudentFields form={form} errors={errors} onChange={(p) => setForm((f) => ({ ...f, ...p }))} />
           {problem && <Notice tone="danger" compact>{problem}</Notice>}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
@@ -170,75 +125,50 @@ export function EditStudentDialog({ student, kits, onClose, onSaved }: { student
   );
 }
 
-/** The teacher's own details: first visit and later corrections. */
-export function ProfileForm({
-  profile,
-  start,
-  onSaved,
-  onCancel,
-}: {
-  profile: GuruProfile | null;
-  start?: { name?: string; phone?: string };
-  onSaved: () => void;
-  onCancel?: () => void;
-}) {
-  const [form, setForm] = useState({
-    name: profile?.name ?? start?.name ?? '',
-    academy: profile?.academy ?? '',
-    phone: profile?.phone ?? start?.phone ?? '',
-    city: profile?.city ?? '',
-    partnerCode: profile?.partnerCode ?? '',
-  });
-  const [errors, setErrors] = useState<FormErrors>({});
-  const [problem, setProblem] = useState('');
-  const [busy, setBusy] = useState(false);
-  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
-
-  const submit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const el = e.currentTarget;
-    const found = checkGuruProfile(form).errors;
-    setErrors(found);
-    setProblem('');
-    if (Object.keys(found).length) return focusFirstError(el);
-    setBusy(true);
-    try {
-      await saveGuruProfile(form);
-      onSaved();
-    } catch (err) {
-      if (err instanceof GuruFormError) {
-        setErrors(err.errors);
-        focusFirstError(el);
-      } else setProblem(describeError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
+export function SearchBox({ value, onChange, placeholder, className = '' }: { value: string; onChange: (v: string) => void; placeholder: string; className?: string }) {
   return (
-    <form onSubmit={submit} noValidate className="space-y-5">
-      <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-        <Field className="col-span-2 sm:col-span-1" label="Your name" value={form.name} onChange={(name) => set({ name })} error={errors.name} maxLength={60} autoComplete="name" />
-        <Field className="col-span-2 sm:col-span-1" label="Academy name" value={form.academy} onChange={(academy) => set({ academy })} error={errors.academy} maxLength={80} autoComplete="organization" />
-        <Field className="col-span-2 sm:col-span-1" label="Phone number" value={form.phone} onChange={(phone) => set({ phone })} error={errors.phone} type="tel" inputMode="tel" maxLength={16} autoComplete="tel" />
-        <Field className="col-span-2 sm:col-span-1" label="City" value={form.city} onChange={(city) => set({ city })} error={errors.city} maxLength={60} autoComplete="address-level2" />
-        <Field
-          className="col-span-2"
-          label="Partner code (optional)"
-          value={form.partnerCode}
-          onChange={(v) => set({ partnerCode: v.toUpperCase() })}
-          error={errors.partnerCode}
-          hint="The code your partner gave you. Its discount is applied to your course kits."
-          maxLength={20}
-          autoComplete="off"
-          inputClassName="uppercase"
-        />
-      </div>
-      {problem && <Notice tone="danger" compact>{problem}</Notice>}
-      <div className="flex flex-wrap justify-end gap-2">
-        {onCancel && <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>}
-        <Button type="submit" disabled={busy}>{busy && <Spinner />} {profile ? 'Save' : 'Open my portal'}</Button>
-      </div>
-    </form>
+    <div className={`relative ${className}`}>
+      <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input aria-label={placeholder} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} className="pl-9" />
+    </div>
+  );
+}
+
+export const matches = (q: string, ...parts: string[]) => !q.trim() || parts.join(' ').toLowerCase().includes(q.trim().toLowerCase());
+
+/** Tick one or many students. `max` stops further ticks (free kits). */
+export function PickList({ students, picked, onChange, max = GURU_MAX_STUDENTS }: { students: GuruStudent[]; picked: string[]; onChange: (ids: string[]) => void; max?: number }) {
+  const [search, setSearch] = useState('');
+  const chosen = new Set(picked);
+  const shown = students.filter((s) => matches(search, s.name, s.studentNo, s.parentName, s.phone));
+  const all = shown.length > 0 && shown.every((s) => chosen.has(s.id));
+  const toggle = (id: string) => onChange(chosen.has(id) ? picked.filter((x) => x !== id) : [...picked, id].slice(0, max));
+  const toggleAll = () => {
+    const ids = shown.map((s) => s.id);
+    onChange(all ? picked.filter((x) => !ids.includes(x)) : [...new Set([...picked, ...ids])].slice(0, max));
+  };
+  return (
+    <div>
+      {students.length > 8 && <SearchBox value={search} onChange={setSearch} placeholder="Search student" className="mb-3" />}
+      {shown.length > 1 && max > 1 && (
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-foreground/10 pb-1 text-sm font-medium text-foreground">
+          <Checkbox checked={all} onCheckedChange={toggleAll} /> Select all ({shown.length})
+        </label>
+      )}
+      <ul className="max-h-[26rem] divide-y divide-foreground/10 overflow-y-auto overscroll-contain">
+        {shown.map((s) => (
+          <li key={s.id}>
+            <label className="flex min-h-14 cursor-pointer items-center gap-3 py-2">
+              <Checkbox checked={chosen.has(s.id)} disabled={!chosen.has(s.id) && picked.length >= max} onCheckedChange={() => toggle(s.id)} aria-label={`Select ${s.name}`} />
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-sm font-semibold text-foreground">{s.name}</span>
+                <span className="block text-xs tabular-nums text-muted-foreground">{s.studentNo} · {s.age} yrs · Parent: {s.parentName}</span>
+              </span>
+            </label>
+          </li>
+        ))}
+        {shown.length === 0 && <li className="py-6 text-center text-sm text-muted-foreground">No students match.</li>}
+      </ul>
+    </div>
   );
 }

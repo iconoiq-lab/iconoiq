@@ -4,14 +4,16 @@ import { createHash } from 'node:crypto';
 import admin from 'firebase-admin';
 import { FakeFirestore } from './helpers/fakeFirestore.ts';
 import { guruPortal, linkGuruKits, reconcileRewards } from '../api/notify-order.ts';
-import { guruPurchases } from '../src/lib/guruTotals.ts';
-import { checkGuruProfile, checkGuruStudent, guruAdmissionFee, guruPhone, planGuruKits } from '../src/lib/guru.ts';
+import { checkGuruAcademy, checkGuruStudent, guruFees, guruPhone, guruRegistrationTotal, guruScheme, guruSchemeGives, guruSplit } from '../src/lib/guru.ts';
 
-const asDb = (db: FakeFirestore) => db as unknown as Parameters<typeof guruPortal>[0];
+type Db = Parameters<typeof guruPortal>[0];
+type Auth = Parameters<typeof guruPortal>[1];
+const asDb = (db: FakeFirestore) => db as unknown as Db;
 const at = (ms: number) => admin.firestore.Timestamp.fromMillis(ms);
 const T0 = Date.UTC(2026, 11, 29);
 const NOW = at(T0);
-const input = { name: 'Asha Rao', age: '9', parentPhone: '+91 91234 56780', parentEmail: 'Parent@Example.com', guruName: 'Lakshmi Devi', productId: 'kitA' };
+const input = { name: 'Asha Rao', age: '9', email: 'Asha@Example.com', parentName: 'Ravi Rao', phone: '+91 91234 56780' };
+const academy = { academy: 'Sri Academy', name: 'Lakshmi Devi', phone: '9123456780', city: 'Hyderabad', partnerCode: 'good1' };
 
 /** A stand-in Razorpay: orders made here, `state` decides whether they are paid. */
 type Rzp = { status: string; amount: number; amount_paid: number; notes: Record<string, string>; payments: string[] };
@@ -41,251 +43,424 @@ afterEach(() => {
 });
 const pay = (id: string) => Object.assign(orders.get(id)!, { status: 'paid', amount_paid: orders.get(id)!.amount });
 
+
+/** A stand-in for Firebase Auth: who has a login and with which password. */
+let logins: Map<string, { email: string; password: string }>;
+beforeEach(() => {
+  logins = new Map();
+});
+const auth = {
+  createUser: async ({ email, password }: { email: string; password: string }) => {
+    if ([...logins.values()].some((l) => l.email === email)) throw Object.assign(new Error('taken'), { code: 'auth/email-already-exists' });
+    const uid = `new${logins.size + 1}`;
+    logins.set(uid, { email, password });
+    return { uid };
+  },
+  updateUser: async (uid: string, p: { password: string }) => {
+    logins.set(uid, { ...logins.get(uid)!, ...p });
+  },
+  deleteUser: async (uid: string) => {
+    if (!logins.delete(uid)) throw Object.assign(new Error('gone'), { code: 'auth/user-not-found' });
+  },
+} as unknown as Auth;
+
 const shop = () => {
   const db = new FakeFirestore();
-  db.docs.set('gurus/t1', { uid: 't1', name: 'Teacher', academy: 'A' });
-  db.docs.set('gurus/t2', { uid: 't2', name: 'Other', academy: 'B' });
-  db.docs.set('products/kitA', { name: 'Kit A', flags: { isActive: true } });
-  db.docs.set('products/kitB', { name: 'Kit B', flags: { isActive: true } });
-  db.docs.set('products/old', { name: 'Old', flags: { isActive: false } });
+  const g = { status: 'active', studentSeq: 0, phone: '9123456780', city: 'Hyderabad' };
+  db.docs.set('gurus/t1', { ...g, uid: 't1', loginId: 'GURU1', name: 'Teacher', academy: 'Sri Academy', partnerCode: 'GOOD1' });
+  db.docs.set('gurus/t2', { ...g, uid: 't2', loginId: 'GURU2', name: 'Other', academy: 'B' });
+  db.docs.set('products/kitA', { name: 'Kit A', flags: { isActive: true }, inventory: { stock: 50, sku: 'A' } });
+  db.docs.set('products/kitB', { name: 'Kit B', flags: { isActive: true }, inventory: { stock: 3 } });
+  db.docs.set('products/old', { name: 'Old', flags: { isActive: false }, inventory: { stock: 9 } });
+  db.docs.set('guruSchemes/s41', { name: '4+1', kind: 'free', buy: 4, free: 1, active: true });
+  db.docs.set('guruSchemes/coin', { name: 'Gold coin', kind: 'gift', buy: 10, gift: '1 gold coin', active: true });
+  db.docs.set('guruSchemes/off', { name: 'Old offer', kind: 'free', buy: 1, free: 1, active: false });
+  db.docs.set('partnerCodes/GOOD1', { uid: 'p1', active: true, customerPercent: 50 });
+  db.docs.set('partnerCodes/OFF01', { uid: 'p2', active: false });
+  db.docs.set('partners/p1', { name: 'Partner One', status: 'approved', code: 'GOOD1', customerPercent: 50, commissionPercent: 15 });
   return db;
 };
-const run = (db: FakeFirestore, body: Record<string, unknown>, uid = 't1', isAdmin = false, now = NOW) => guruPortal(asDb(db), uid, isAdmin, body, now);
-const students = (db: FakeFirestore) => [...db.docs.keys()].filter((k) => k.startsWith('guruStudents/'));
+const run = (db: FakeFirestore, body: Record<string, unknown>, uid = 't1', isAdmin = false, now = NOW) => guruPortal(asDb(db), auth, uid, isAdmin, body, now);
+const boss = (db: FakeFirestore, body: Record<string, unknown>) => run(db, body, 'boss', true);
+let enrolledSoFar = 0;
+const enroll = async (db: FakeFirestore, n: number, uid = 't1') => {
+  const ids: string[] = [];
+  for (let i = 0; i < n; i++) ids.push(String((await run(db, { op: 'enroll', input: { ...input, name: `Student ${++enrolledSoFar}` } }, uid)).body.id));
+  return ids;
+};
+const register = async (db: FakeFirestore, n: number) => {
+  const ids = await enroll(db, n);
+  const id = String((await run(db, { op: 'register', ids })).body.razorpayOrderId);
+  pay(id);
+  assert.equal((await run(db, { op: 'confirm', id })).body.state, 'paid');
+  return ids;
+};
+const read = (db: FakeFirestore, id: string) => db.read(`guruStudents/${id}`)!;
+const has = (db: FakeFirestore, ids: string[], productId = 'kitA') => ids.filter((id) => read(db, id).courses[productId]);
 
-test('the form is cleaned and every wrong field is named', () => {
+// ── Pure rules ───────────────────────────────────────────────────────────────
+
+test('the enrollment form is cleaned and every wrong field is named', () => {
   const ok = checkGuruStudent(input);
   assert.deepEqual(ok.errors, {});
-  assert.deepEqual(ok.value, { name: 'Asha Rao', age: 9, parentPhone: '9123456780', parentEmail: 'parent@example.com', guruName: 'Lakshmi Devi', productId: 'kitA' });
-  assert.deepEqual(Object.keys(checkGuruStudent({}).errors).sort(), ['age', 'guruName', 'name', 'parentEmail', 'parentPhone', 'productId']);
-  assert.ok(checkGuruStudent({ ...input, guruName: ' ' }).errors.guruName);
+  assert.deepEqual(ok.value, { name: 'Asha Rao', age: 9, email: 'asha@example.com', parentName: 'Ravi Rao', phone: '9123456780' });
+  assert.deepEqual(Object.keys(checkGuruStudent({}).errors).sort(), ['age', 'email', 'name', 'parentName', 'phone']);
   for (const age of ['', '1', '100', '7.5', 'nine']) assert.ok(checkGuruStudent({ ...input, age }).errors.age, `age ${age}`);
   assert.equal(guruPhone('09123456780'), '9123456780');
-  assert.equal(guruPhone('9123456789'), '9123456789');
   assert.equal(guruPhone('12345'), '');
-  assert.deepEqual(checkGuruProfile({ name: 'Te', academy: 'Ac', phone: '9123456780', city: 'Hy' }).errors, {});
-  assert.ok(checkGuruProfile({ partnerCode: 'a!' }).errors.partnerCode);
+  assert.deepEqual(checkGuruAcademy(academy).errors, {});
+  assert.ok(checkGuruAcademy({ ...academy, partnerCode: 'a!' }).errors.partnerCode);
+  assert.ok(checkGuruAcademy({ ...academy, incentiveOn: true }).errors.incentivePercent);
 });
 
-test('the fee is 190 unless the shop saved a sensible amount', () => {
-  assert.equal(guruAdmissionFee(undefined), 190);
-  assert.equal(guruAdmissionFee(0), 190);
-  assert.equal(guruAdmissionFee(-5), 190);
-  assert.equal(guruAdmissionFee('250'), 250);
+test('registration is 190 a student, with tax only when the shop switched it on', () => {
+  assert.deepEqual(guruFees(undefined), { fee: 190, taxPercent: 0 });
+  assert.deepEqual(guruFees({ admissionFee: '250', taxPercent: 18 }), { fee: 250, taxPercent: 0 });
+  assert.deepEqual(guruFees({ admissionFee: -5, taxOn: true, taxPercent: 18 }), { fee: 190, taxPercent: 18 });
+  assert.deepEqual(guruRegistrationTotal(10, { fee: 190, taxPercent: 0 }), { subtotal: 1900, tax: 0, total: 1900 });
+  assert.deepEqual(guruRegistrationTotal(3, { fee: 190, taxPercent: 18 }), { subtotal: 570, tax: 102.6, total: 672.6 });
 });
 
-test('a student is added only after Razorpay says the admission fee is paid', async () => {
+test('schemes: 1+1, 4+1, 8+1 and a gold coin', () => {
+  const free = (buy: number, n: number) => guruSchemeGives({ kind: 'free', buy, free: 1, gift: '' }, n).freeKits;
+  assert.deepEqual([free(1, 3), free(4, 3), free(4, 4), free(4, 10), free(8, 16)], [3, 0, 1, 2, 2]);
+  const coin = { kind: 'gift' as const, buy: 10, free: 0, gift: '1 gold coin' };
+  assert.equal(guruSchemeGives(coin, 9).gift, '');
+  assert.equal(guruSchemeGives(coin, 25).gift, '1 gold coin');
+  assert.deepEqual(guruSchemeGives(null, 5), { freeKits: 0, gift: '' });
+  assert.equal(guruScheme('x', { name: 'Bad', kind: 'free', buy: 4, free: 0 }), null);
+  assert.equal(guruScheme('x', { name: 'Bad', kind: 'gift', buy: 4, gift: '' }), null);
+});
+
+test('the margin split: the incentive is inside the share of the Guru', () => {
+  const s = guruSplit({ listValue: 20000, discount: 10000, paidValue: 10000, partnerPercent: 15, incentivePercent: 10 });
+  assert.deepEqual(s, { guruPercent: 50, guruAmount: 10000, incentivePercent: 10, incentiveAmount: 2000, partnerPercent: 15, partnerAmount: 1500 });
+  assert.equal(guruSplit({ listValue: 100, discount: 5, paidValue: 95, partnerPercent: 0, incentivePercent: 10 }).incentivePercent, 5);
+});
+
+// ── Academies ────────────────────────────────────────────────────────────────
+
+test('only an admin makes, changes, switches and deletes academies', async () => {
   const db = shop();
-  const start = await run(db, { op: 'admission', input });
-  assert.equal(start.status, 200);
-  assert.equal(start.body.amount, 19000);
-  const id = String(start.body.razorpayOrderId);
-  assert.equal(orders.get(id)!.amount, 19000);
-  assert.equal(orders.get(id)!.notes.rw_uid, undefined, 'the fee must never become a shop payment');
-  assert.deepEqual(students(db), []);
+  for (const op of ['academy-create', 'academy-edit', 'academy-password', 'academy-status', 'academy-delete']) {
+    assert.equal((await run(db, { op, uid: 't1', input: academy, password: 'longenough', status: 'inactive' })).status, 403, op);
+  }
+  const bad = await boss(db, { op: 'academy-create', input: { ...academy, loginId: 'ab', partnerCode: 'NOPE1' }, password: 'short' });
+  assert.deepEqual(Object.keys(bad.body.errors as object).sort(), ['loginId', 'partnerCode', 'password']);
+  assert.equal(logins.size, 0);
 
+  const made = await boss(db, { op: 'academy-create', input: { ...academy, loginId: 'sri 001' }, password: 'longenough' });
+  assert.equal(made.status, 200);
+  const uid = String(made.body.uid);
+  assert.equal(logins.get(uid)!.email, 'sri001@guru.iconoiq.com');
+  assert.equal(db.read(`gurus/${uid}`)!.partnerCode, 'GOOD1');
+  assert.equal(db.read(`gurus/${uid}`)!.status, 'active');
+  assert.equal(db.read(`users/${uid}`)!.role, 'user');
+  assert.ok(!JSON.stringify([...db.docs.values()]).includes('longenough'), 'the password is never stored');
+  assert.deepEqual(Object.keys((await boss(db, { op: 'academy-create', input: { ...academy, loginId: 'SRI001' }, password: 'longenough' })).body.errors as object), ['loginId']);
+
+  assert.equal((await boss(db, { op: 'academy-password', uid, password: 'another-one' })).status, 200);
+  assert.equal(logins.get(uid)!.password, 'another-one');
+  assert.equal((await boss(db, { op: 'academy-edit', uid, input: { ...academy, partnerCode: 'OFF01' } })).status, 400);
+  assert.equal((await boss(db, { op: 'academy-edit', uid, input: { ...academy, incentiveOn: true, incentivePercent: 60 } })).status, 400, 'more than the 50% of the Guru');
+  assert.equal((await boss(db, { op: 'academy-edit', uid, input: { ...academy, incentiveOn: true, incentivePercent: 10, incentiveFor: 'Junior teachers' } })).status, 200);
+  assert.equal(db.read(`gurus/${uid}`)!.incentivePercent, 10);
+  assert.equal(db.read(`gurus/${uid}`)!.loginId, 'SRI001', 'an edit keeps the user ID');
+});
+
+test('a switched-off academy can do nothing; money already paid is still finished', async () => {
+  const db = shop();
+  const ids = await enroll(db, 1);
+  const id = String((await run(db, { op: 'register', ids })).body.razorpayOrderId);
+  await boss(db, { op: 'academy-status', uid: 't1', status: 'inactive' });
+  for (const op of ['enroll', 'edit', 'remove', 'register', 'course', 'give']) assert.equal((await run(db, { op, ids, id: ids[0], input })).status, 403, op);
+  pay(id);
+  assert.equal((await run(db, { op: 'confirm', id })).body.state, 'paid');
+  await boss(db, { op: 'academy-status', uid: 't1', status: 'active' });
+  assert.equal((await run(db, { op: 'enroll', input })).status, 200);
+});
+
+test('deactivate removes the login, the academy and its students, and keeps the bills', async () => {
+  const db = shop();
+  logins.set('t1', { email: 'guru1@guru.iconoiq.com', password: 'x' });
+  const ids = await register(db, 2);
+  assert.equal((await boss(db, { op: 'academy-delete', uid: 't1' })).status, 200);
+  assert.equal(logins.has('t1'), false);
+  assert.equal(db.read('gurus/t1')!.status, 'deleted');
+  assert.deepEqual(ids.map((id) => read(db, id).status), ['removed', 'removed']);
+  assert.ok(db.read('guruBills/order_1'));
+  assert.equal((await run(db, { op: 'enroll', input })).status, 403);
+  assert.equal((await boss(db, { op: 'academy-status', uid: 't1', status: 'active' })).status, 404);
+});
+
+test('a teacher record of the first portal, on the admin account, is never an academy: its login cannot be deleted or changed', async () => {
+  const db = shop();
+  logins.set('boss', { email: 'admin@example.com', password: 'x' });
+  db.docs.set('gurus/boss', { uid: 'boss', name: 'Old', academy: 'Old', partnerCode: '' });
+  for (const op of ['academy-delete', 'academy-password', 'academy-status', 'academy-edit']) {
+    assert.equal((await boss(db, { op, uid: 'boss', password: 'another-one-1', status: 'inactive', input: {} })).status, 404, op);
+  }
+  assert.deepEqual(logins.get('boss'), { email: 'admin@example.com', password: 'x' });
+  assert.equal((await run(db, { op: 'enroll', input }, 'boss')).status, 403);
+});
+
+test('someone without an academy login gets nothing', async () => {
+  const db = shop();
+  for (const op of ['enroll', 'register', 'confirm', 'course', 'give', 'sync', 'edit', 'remove']) assert.equal((await run(db, { op, input }, 'customer')).status, 403, op);
+  assert.equal((await run(db, { op: 'nonsense' })).status, 400);
+});
+
+// ── 1. Enrollment ────────────────────────────────────────────────────────────
+
+test('enrolling is free, numbers the student and refuses the same student twice', async () => {
+  const db = shop();
+  const a = await run(db, { op: 'enroll', input });
+  assert.equal(a.body.studentNo, 'GURU1-001');
+  assert.equal(orders.size, 0, 'no payment');
+  assert.equal(read(db, String(a.body.id)).stage, 'enrolled');
+  assert.equal((await run(db, { op: 'enroll', input: { ...input, name: 'asha  rao' } })).status, 409);
+  assert.equal((await run(db, { op: 'enroll', input: { ...input, name: 'Bala' } })).body.studentNo, 'GURU1-002');
+  assert.equal((await run(db, { op: 'enroll', input }, 't2')).body.studentNo, 'GURU2-001', 'another academy has its own list');
+  assert.equal((await run(db, { op: 'enroll', input: { ...input, parentName: '' } })).status, 400);
+});
+
+test('an academy corrects its own students and removes them only before registration', async () => {
+  const db = shop();
+  const [a, b] = await enroll(db, 2);
+  assert.equal((await run(db, { op: 'edit', id: a, input }, 't2')).status, 404);
+  assert.equal((await run(db, { op: 'edit', id: a, input: { ...input, age: 11 } })).status, 200);
+  assert.equal(read(db, a).age, 11);
+  assert.equal((await run(db, { op: 'remove', id: b })).status, 200);
+  const id = String((await run(db, { op: 'register', ids: [a] })).body.razorpayOrderId);
+  pay(id);
+  await run(db, { op: 'confirm', id });
+  assert.equal((await run(db, { op: 'remove', id: a })).status, 409);
+  assert.equal((await boss(db, { op: 'remove', id: a })).status, 200);
+});
+
+// ── 2. Registration ──────────────────────────────────────────────────────────
+
+test('ten students are one payment of 1,900; only the payment registers them and makes the bill', async () => {
+  const db = shop();
+  const ids = await enroll(db, 12);
+  const start = await run(db, { op: 'register', ids: ids.slice(0, 10) });
+  assert.equal(start.body.amount, 190000);
+  const id = String(start.body.razorpayOrderId);
+  assert.equal(orders.get(id)!.notes.rw_uid, undefined, 'the fee must never become a shop payment');
   assert.equal((await run(db, { op: 'confirm', id })).body.state, 'unpaid');
   Object.assign(orders.get(id)!, { status: 'attempted', payments: ['created'] });
   assert.equal((await run(db, { op: 'confirm', id })).body.state, 'waiting');
-  orders.get(id)!.payments = ['failed'];
-  assert.equal((await run(db, { op: 'confirm', id })).body.state, 'unpaid');
-  assert.deepEqual(students(db), []);
+  assert.ok(ids.every((s) => read(db, s).stage === 'enrolled'));
+  assert.equal(db.read(`guruBills/${id}`), undefined);
 
   pay(id);
   assert.equal((await run(db, { op: 'confirm', id }, 't2')).status, 404, "someone else's payment");
-  assert.equal((await run(db, { op: 'confirm', id })).body.state, 'paid');
-  assert.equal((await run(db, { op: 'confirm', id })).body.state, 'paid');
-  assert.deepEqual(students(db), [`guruStudents/${id}`]);
-  const s = db.read(`guruStudents/${id}`)!;
-  assert.equal(s.uid, 't1');
-  assert.equal(s.productName, 'Kit A');
-  assert.equal(s.admissionFee, 190);
-  assert.equal(s.kitStatus, 'pending');
+  await Promise.all([run(db, { op: 'confirm', id }), run(db, { op: 'confirm', id }), run(db, { op: 'sync' })]);
+  assert.equal(ids.filter((s) => read(db, s).stage === 'registered').length, 10);
+  const bill = db.read(`guruBills/${id}`)!;
+  assert.equal(bill.no, 'REG-0001');
+  assert.equal(bill.total, 1900);
+  assert.equal(bill.students.length, 10);
+  assert.equal(bill.guru.academy, 'Sri Academy');
+  assert.equal(bill.paidTwice, undefined);
+  assert.equal(db.read('guruCounters/bills')!.registration, 1);
   assert.equal(db.read(`payments/${id}`), undefined);
+  assert.equal((await run(db, { op: 'register', ids: [ids[0]] })).status, 409, 'already registered');
 });
 
-test('a fee order never verifies a shop order', async () => {
+test('the fee and tax the shop saved are used', async () => {
   const db = shop();
-  const id = String((await run(db, { op: 'admission', input })).body.razorpayOrderId);
+  db.docs.set('siteSettings/guruPortal', { admissionFee: 200, taxOn: true, taxPercent: 18 });
+  const id = String((await run(db, { op: 'register', ids: await enroll(db, 3) })).body.razorpayOrderId);
+  assert.equal(orders.get(id)!.amount, 70800);
+  pay(id);
+  await run(db, { op: 'confirm', id });
+  const { subtotal, tax, taxPercent, total } = db.read(`guruBills/${id}`)!;
+  assert.deepEqual({ subtotal, tax, taxPercent, total }, { subtotal: 600, tax: 108, taxPercent: 18, total: 708 });
+});
+
+test('trying again never charges a student twice', async () => {
+  const db = shop();
+  const ids = await enroll(db, 3);
+  const a = String((await run(db, { op: 'register', ids: ids.slice(0, 2) })).body.razorpayOrderId);
+  assert.equal((await run(db, { op: 'register', ids: [ids[1], ids[0]] })).body.razorpayOrderId, a, 'the same students reuse the payment');
+  Object.assign(orders.get(a)!, { status: 'attempted', payments: ['created'] });
+  assert.equal((await run(db, { op: 'register', ids })).status, 409, 'still being confirmed');
+  pay(a);
+  assert.equal((await run(db, { op: 'register', ids })).status, 409, 'two were just registered');
+  assert.equal(read(db, ids[0]).stage, 'registered');
+  assert.equal((await run(db, { op: 'register', ids: [ids[2]] })).status, 200);
+});
+
+test('a student paid for in two windows is marked on the second bill', async () => {
+  const db = shop();
+  const ids = await enroll(db, 2);
+  const a = String((await run(db, { op: 'register', ids: [ids[0]] })).body.razorpayOrderId);
+  const b = String((await run(db, { op: 'register', ids })).body.razorpayOrderId);
+  pay(a);
+  pay(b);
+  const r = await run(db, { op: 'sync' });
+  assert.equal(r.body.registered, 2);
+  assert.deepEqual([a, b].flatMap((id) => db.read(`guruBills/${id}`)!.paidTwice || []).length, 1);
+});
+
+test('a wrong amount, a strange list or a student of someone else is refused', async () => {
+  const db = shop();
+  const [a] = await enroll(db, 1);
+  const [other] = await enroll(db, 1, 't2');
+  assert.equal((await run(db, { op: 'register', ids: [] })).status, 400);
+  assert.equal((await run(db, { op: 'register', ids: ['a/b'] })).status, 400);
+  assert.equal((await run(db, { op: 'register', ids: Array.from({ length: 101 }, (_, i) => `s${i}`) })).status, 400);
+  assert.equal((await run(db, { op: 'register', ids: [a, other] })).status, 404);
+  const id = String((await run(db, { op: 'register', ids: [a] })).body.razorpayOrderId);
+  orders.get(id)!.amount = 100;
+  pay(id);
+  await assert.rejects(run(db, { op: 'confirm', id }), /amount differs/);
+  assert.equal(read(db, a).stage, 'enrolled');
+});
+
+test('a registration payment never verifies a shop order', async () => {
+  const db = shop();
+  const id = String((await run(db, { op: 'register', ids: await enroll(db, 1) })).body.razorpayOrderId);
   pay(id);
   const order = { userId: 't1', razorpayOrderId: id, status: 'pending', items: [{ productId: 'kitA', quantity: 5 }] };
   db.docs.set(`orders/${id}`, order);
   assert.equal((await reconcileRewards(asDb(db), id, order)).skipped, 'payment_not_verified');
-  assert.equal(db.read(`payments/${id}`), undefined);
 });
 
-test('an amount that differs from the fee admits nobody', async () => {
-  const db = shop();
-  const id = String((await run(db, { op: 'admission', input })).body.razorpayOrderId);
-  orders.get(id)!.amount = 100;
-  pay(id);
-  await assert.rejects(run(db, { op: 'confirm', id }), /amount differs/);
-  assert.deepEqual(students(db), []);
-});
-
-test('starting is refused without details, for a hidden kit, or for a student already there', async () => {
-  const db = shop();
-  assert.equal((await run(db, { op: 'admission', input }, 'nobody')).status, 409);
-  assert.equal((await run(db, { op: 'admission', input: { ...input, productId: 'old' } })).status, 400);
-  assert.equal((await run(db, { op: 'admission', input: { ...input, guruName: '' } })).status, 400);
-  const id = String((await run(db, { op: 'admission', input })).body.razorpayOrderId);
-  pay(id);
-  await run(db, { op: 'confirm', id });
-  assert.equal((await run(db, { op: 'admission', input: { ...input, name: 'asha  rao' } })).status, 409);
-  assert.equal((await run(db, { op: 'admission', input: { ...input, productId: 'kitB' } })).status, 200, 'another course is fine');
-});
-
-test('trying the same student again reuses the payment and never charges twice', async () => {
-  const db = shop();
-  const a = await run(db, { op: 'admission', input });
-  const b = await run(db, { op: 'admission', input: { ...input, age: '10' } });
-  assert.equal(b.body.razorpayOrderId, a.body.razorpayOrderId);
-  assert.equal(orders.size, 1);
-  const id = String(a.body.razorpayOrderId);
-  Object.assign(orders.get(id)!, { status: 'attempted', payments: ['created'] });
-  assert.equal((await run(db, { op: 'admission', input })).status, 409);
-  pay(id);
-  const c = await run(db, { op: 'admission', input });
-  assert.equal(c.body.admitted, true);
-  assert.equal(db.read(`guruStudents/${id}`)!.age, 10);
-  assert.equal(orders.size, 1);
-});
-
-test('opening the portal finishes a payment whose window was closed, and expires old unpaid ones', async () => {
-  const db = shop();
-  const a = String((await run(db, { op: 'admission', input })).body.razorpayOrderId);
-  const b = String((await run(db, { op: 'admission', input: { ...input, name: 'Ravi' } })).body.razorpayOrderId);
-  pay(a);
-  const r = await run(db, { op: 'sync' }, 't1', false, at(T0 + 4 * 86_400_000));
-  assert.equal(r.body.admitted, 1);
-  assert.deepEqual(students(db), [`guruStudents/${a}`]);
-  assert.equal(db.read(`guruAdmissions/${b}`)!.status, 'expired');
-});
-
-test('a teacher corrects their own student; the course only while the kit is unpaid', async () => {
-  const db = shop();
-  const id = String((await run(db, { op: 'admission', input })).body.razorpayOrderId);
-  pay(id);
-  await run(db, { op: 'confirm', id });
-  assert.equal((await run(db, { op: 'edit', id, input }, 't2')).status, 404);
-  assert.equal((await run(db, { op: 'edit', id, input: { ...input, name: 'Asha R', productId: 'kitB' } })).status, 200);
-  assert.equal(db.read(`guruStudents/${id}`)!.productName, 'Kit B');
-  db.docs.set(`guruStudents/${id}`, { ...db.read(`guruStudents/${id}`), kitStatus: 'paid', kitOrderId: 'o1' });
-  assert.equal((await run(db, { op: 'edit', id, input })).status, 409);
-  assert.equal((await run(db, { op: 'edit', id, input: { ...input, productId: 'kitB', age: 11 } })).status, 200);
-  assert.equal(db.read(`guruStudents/${id}`)!.admissionFee, 190);
-  assert.equal((await run(db, { op: 'remove', id })).status, 403);
-  assert.equal((await run(db, { op: 'remove', id }, 'boss', true)).status, 409);
-  db.docs.set(`guruStudents/${id}`, { ...db.read(`guruStudents/${id}`), kitStatus: 'pending' });
-  assert.equal((await run(db, { op: 'remove', id }, 'boss', true)).status, 200);
-  assert.equal(db.read(`guruStudents/${id}`)!.status, 'removed');
-});
-
-test('the profile checks the partner code', async () => {
-  const db = shop();
-  const p = { name: 'Lakshmi', academy: 'Sri Academy', phone: '9123456780', city: 'Hyderabad' };
-  assert.equal((await run(db, { op: 'profile', input: { ...p, partnerCode: 'NOPE1' } }, 'new')).status, 400);
-  db.docs.set('partnerCodes/GOOD1', { uid: 'p1', active: true, customerPercent: 50 });
-  db.docs.set('partnerCodes/OFF01', { uid: 'p2', active: false });
-  assert.equal((await run(db, { op: 'profile', input: { ...p, partnerCode: 'off01' } }, 'new')).status, 400);
-  assert.equal((await run(db, { op: 'profile', input: { ...p, partnerCode: ' good1 ' } }, 'new')).status, 200);
-  assert.equal(db.read('gurus/new')!.partnerCode, 'GOOD1');
-});
-
-// ── Course kit fees ──────────────────────────────────────────────────────────
+// ── 3. Course purchase ───────────────────────────────────────────────────────
 
 const hash = (items: Array<{ productId: string; quantity: number }>) =>
   createHash('sha256').update(items.map((i) => `${i.productId}:${i.quantity}`).sort().join('|')).digest('hex');
-const student = (db: FakeFirestore, id: string, productId: string, ms: number, extra: Record<string, unknown> = {}) =>
-  db.docs.set(`guruStudents/${id}`, { uid: 't1', status: 'active', productId, kitStatus: 'pending', kitOrderId: null, createdAt: at(ms), ...extra });
-const kitOrder = (db: FakeFirestore, id: string, items: Array<{ productId: string; quantity: number }>, extra: Record<string, unknown> = {}) => {
-  db.docs.set(`orders/${id}`, { userId: 't1', razorpayOrderId: id, status: 'pending', items, createdAt: at(T0 + 1000), ...extra });
-  db.docs.set(`payments/${id}`, { uid: 't1', cartHash: hash(items), amountPaise: 90000 });
+/** A paid shop order of kits at 2,000 each with the 50% partner code and 100 delivery. */
+const kitOrder = (db: FakeFirestore, id: string, quantity: number, productId = 'kitA', ms = T0 + 1000) => {
+  const items = [{ productId, quantity, name: 'Kit A', price: 2000 }];
+  const subtotal = 2000 * quantity;
+  db.docs.set(`orders/${id}`, { userId: 't1', orderId: 'IQ-1', razorpayOrderId: id, status: 'pending', items, createdAt: at(ms), subtotal, couponDiscount: subtotal / 2, couponCode: 'GOOD1', deliveryCharge: 100, taxAmount: 0, gstInclusive: true });
+  db.docs.set(`payments/${id}`, { uid: 't1', cartHash: hash(items), amountPaise: (subtotal / 2 + 100) * 100, subtotal, partnerUid: 'p1', partnerCode: 'GOOD1', partnerSales: subtotal / 2 });
 };
-const link = (db: FakeFirestore, id: string) =>
-  linkGuruKits(asDb(db), id, db.read(`orders/${id}`)!, db.read(`payments/${id}`) as { uid: string; cartHash?: string }, at(T0 + 2000));
-const paid = (db: FakeFirestore) => students(db).filter((k) => db.read(k)!.kitStatus === 'paid').map((k) => k.split('/')[1]).sort();
+const link = (db: FakeFirestore, id: string, ms = T0 + 2000) =>
+  linkGuruKits(asDb(db), id, db.read(`orders/${id}`)!, db.read(`payments/${id}`) as { uid: string }, at(ms));
+const status = (db: FakeFirestore, id: string, s: string) => db.docs.set(`orders/${id}`, { ...db.read(`orders/${id}`), status: s });
 
-test('an order pays for the ticked students, never more than the quantity bought', async () => {
+test('only registered students get a course, and each course once', async () => {
   const db = shop();
-  student(db, 's1', 'kitA', T0);
-  student(db, 's2', 'kitA', T0 + 1);
-  student(db, 's3', 'kitA', T0 + 2);
-  student(db, 's4', 'kitB', T0 + 3);
-  student(db, 'x1', 'kitA', T0, { uid: 't2' });
-  kitOrder(db, 'o1', [{ productId: 'kitA', quantity: 1 }], { guruStudentIds: ['s3', 's2', 's4', 'x1'] });
+  const [enrolled] = await enroll(db, 1);
+  assert.equal((await run(db, { op: 'course', productId: 'kitA', ids: [enrolled] })).status, 409);
+  const ids = await register(db, 4);
+  assert.equal((await run(db, { op: 'course', productId: 'old', ids })).status, 409, 'hidden kit');
+  assert.equal((await run(db, { op: 'course', productId: 'kitB', ids })).status, 409, 'more than the stock');
+  assert.equal((await run(db, { op: 'course', productId: 'kitA', ids, schemeId: 'off' })).status, 409, 'scheme switched off');
+  assert.equal((await run(db, { op: 'course', productId: 'kitA', ids: ids.slice(0, 3), schemeId: 's41' })).status, 409, 'too few for the scheme');
+  assert.equal((await run(db, { op: 'course', productId: 'kitA', ids })).status, 200);
+  assert.deepEqual(has(db, ids), [], 'choosing gives nothing before the payment');
+  kitOrder(db, 'o1', 4);
   await link(db, 'o1');
-  assert.deepEqual(paid(db), ['s2']);
-  await link(db, 'o1');
-  assert.deepEqual(paid(db), ['s2'], 'running it again adds nobody');
+  assert.deepEqual(has(db, ids), ids);
+  assert.equal((await run(db, { op: 'course', productId: 'kitA', ids: [ids[0]] })).status, 409);
+  assert.equal((await run(db, { op: 'course', productId: 'kitB', ids: [ids[0]] })).status, 200, 'another course is fine');
 });
 
-test('kits bought straight from the shop go to the longest-waiting students registered before', async () => {
+test('4+1 on ten paid kits: ten billed, two free, on the bill, the order, the stock and the split', async () => {
   const db = shop();
-  student(db, 's2', 'kitA', T0 + 1);
-  student(db, 's1', 'kitA', T0);
-  student(db, 'later', 'kitA', T0 + 5000);
-  kitOrder(db, 'o1', [{ productId: 'kitA', quantity: 5 }]);
-  const r = await run(db, { op: 'sync' });
-  assert.equal(r.body.linked, 2);
-  assert.deepEqual(paid(db), ['s1', 's2']);
-  await run(db, { op: 'sync' });
-  assert.deepEqual(paid(db), ['s1', 's2'], 'a student registered later is not covered');
-});
+  db.docs.set('gurus/t1', { ...db.read('gurus/t1'), incentiveOn: true, incentivePercent: 10, incentiveFor: 'Junior teachers' });
+  const ids = await register(db, 13);
+  const p = await run(db, { op: 'course', productId: 'kitA', ids: ids.slice(0, 10), schemeId: 's41' });
+  // Changing the scheme later does not touch what was chosen.
+  db.docs.set('guruSchemes/s41', { name: '4+1', kind: 'free', buy: 4, free: 9, active: true });
+  kitOrder(db, 'o1', 10);
+  const r = await reconcileRewards(asDb(db), 'o1', db.read('orders/o1')!);
+  assert.ok(r.changed.includes('guru:o1:paid'), r.changed.join());
+  const bill = db.read('guruBills/o1')!;
+  assert.equal(bill.no, 'KIT-0001');
+  assert.deepEqual([bill.paidKits, bill.freeKits, bill.kitsToGive, bill.scheme], [10, 2, 2, '4+1']);
+  assert.deepEqual([bill.subtotal, bill.discount, bill.discountPercent, bill.discountCode, bill.delivery, bill.rewards, bill.total], [20000, 10000, 50, 'GOOD1', 100, 0, 10100]);
+  assert.deepEqual(bill.incentive, { percent: 10, amount: 2000, to: 'Junior teachers' });
+  assert.ok(!/partnerPercent|partnerAmount|Partner One/.test(JSON.stringify(bill)), "the bill never shows the partner's share");
+  const split = db.read(`guruPurchases/${p.body.id}`)!.split;
+  assert.deepEqual([split.guruPercent, split.guruAmount, split.partnerPercent, split.partnerAmount, split.partnerName], [50, 10000, 15, 1500, 'Partner One']);
+  assert.deepEqual(db.read('orders/o1')!.guruKit, { academy: 'Sri Academy', guru: 'Teacher', loginId: 'GURU1', productName: 'Kit A', scheme: '4+1', freeKits: 2, gift: '' });
+  assert.deepEqual(db.read('products/kitA')!.inventory, { stock: 48, sku: 'A' });
 
-test('a cancelled order puts the kits back to pending, a reopened one covers the same students', async () => {
-  const db = shop();
-  student(db, 's1', 'kitA', T0);
-  student(db, 's2', 'kitA', T0 + 1);
-  kitOrder(db, 'o1', [{ productId: 'kitA', quantity: 1 }], { guruStudentIds: ['s2'] });
   await link(db, 'o1');
-  for (const status of ['cancelled', 'returned', 'refunded']) {
-    db.docs.set('orders/o1', { ...db.read('orders/o1'), status });
+  assert.equal(db.read('products/kitA')!.inventory.stock, 48, 'running it again changes nothing');
+
+  assert.equal((await run(db, { op: 'give', id: 'o1', ids: ids.slice(10) })).status, 409, 'three for two kits');
+  assert.equal((await run(db, { op: 'give', id: 'o1', ids: [ids[0]] })).status, 409, 'has the course already');
+  assert.equal((await run(db, { op: 'give', id: 'o1', ids: ids.slice(10, 12) }, 't2')).status, 404);
+  assert.equal((await run(db, { op: 'give', id: 'o1', ids: ids.slice(10, 12) })).status, 200);
+  assert.deepEqual(has(db, ids), ids.slice(0, 12));
+  assert.equal(read(db, ids[11]).courses.kitA.free, true);
+  assert.equal(db.read('guruBills/o1')!.kitsToGive, 0);
+
+  for (const s of ['cancelled', 'returned', 'refunded']) {
+    status(db, 'o1', s);
     await link(db, 'o1');
-    assert.deepEqual(paid(db), [], status);
-    db.docs.set('orders/o1', { ...db.read('orders/o1'), status: 'processing' });
     await link(db, 'o1');
-    assert.deepEqual(paid(db), ['s2']);
+    assert.deepEqual(has(db, ids), [], s);
+    assert.equal(db.read('guruBills/o1')!.status, 'cancelled');
+    assert.equal(db.read('products/kitA')!.inventory.stock, 50, 'the free kits go back to the stock once');
+    assert.equal((await run(db, { op: 'give', id: 'o1', ids: [ids[12]] })).status, 404);
+    status(db, 'o1', 'processing');
+    await link(db, 'o1');
+    assert.deepEqual(has(db, ids), ids.slice(0, 12), 'reopened');
+    assert.equal(db.read('products/kitA')!.inventory.stock, 48);
+    assert.equal(read(db, ids[11]).courses.kitA.free, true);
   }
+  assert.equal(db.read('guruCounters/bills')!.course, 1);
+});
+
+test('a bulk purchase earns the gold coin', async () => {
+  const db = shop();
+  const ids = await register(db, 10);
+  await run(db, { op: 'course', productId: 'kitA', ids, schemeId: 'coin' });
+  kitOrder(db, 'o1', 10);
+  await link(db, 'o1');
+  const bill = db.read('guruBills/o1')!;
+  assert.deepEqual([bill.gift, bill.freeKits, bill.kitsToGive], ['1 gold coin', 0, 0]);
+  assert.equal(db.read('orders/o1')!.guruKit.gift, '1 gold coin');
+});
+
+test('fewer kits paid than chosen: that many students, and the scheme of that number', async () => {
+  const db = shop();
+  const ids = await register(db, 8);
+  await run(db, { op: 'course', productId: 'kitA', ids, schemeId: 's41' });
+  kitOrder(db, 'o1', 5);
+  await link(db, 'o1');
+  assert.equal(has(db, ids).length, 5);
+  assert.equal(db.read('guruBills/o1')!.freeKits, 1);
+});
+
+test('the order is matched to the last choice made before it, and never to an old or used one', async () => {
+  const db = shop();
+  const ids = await register(db, 4);
+  await run(db, { op: 'course', productId: 'kitA', ids: [ids[0]] }, 't1', false, at(T0 + 100));
+  await run(db, { op: 'course', productId: 'kitA', ids: [ids[1]] }, 't1', false, at(T0 + 200));
+  await run(db, { op: 'course', productId: 'kitA', ids: [ids[2]] }, 't1', false, at(T0 + 5000));
+  kitOrder(db, 'o1', 1);
+  assert.equal((await run(db, { op: 'sync' })).body.linked, 1, 'opening the portal finishes a missed one');
+  assert.deepEqual(has(db, ids), [ids[1]]);
+  kitOrder(db, 'late', 1, 'kitA', T0 + 5 * 86_400_000);
+  assert.deepEqual(await link(db, 'late', T0 + 5 * 86_400_000), []);
+  kitOrder(db, 'other', 1, 'kitB', T0 + 6000);
+  assert.deepEqual(await link(db, 'other'), [], 'a kit nobody chose is an ordinary order');
 });
 
 test('a changed cart, another person or an ordinary customer changes nothing', async () => {
   const db = shop();
-  student(db, 's1', 'kitA', T0);
-  kitOrder(db, 'o1', [{ productId: 'kitA', quantity: 1 }], { guruStudentIds: ['s1'] });
-  db.docs.set('payments/o1', { uid: 't1', cartHash: hash([{ productId: 'cheap', quantity: 1 }]) });
+  const ids = await register(db, 1);
+  await run(db, { op: 'course', productId: 'kitA', ids });
+  kitOrder(db, 'o1', 1);
+  const good = db.read('payments/o1')!;
+  db.docs.set('payments/o1', { ...good, cartHash: hash([{ productId: 'cheap', quantity: 1 }]) });
   assert.deepEqual(await link(db, 'o1'), []);
-  db.docs.set('payments/o1', { uid: 't2', cartHash: hash([{ productId: 'kitA', quantity: 1 }]) });
+  db.docs.set('payments/o1', { ...good, uid: 't2' });
   assert.deepEqual(await link(db, 'o1'), []);
+  db.docs.set('payments/o1', good);
+  const g = db.read('gurus/t1')!;
   db.docs.delete('gurus/t1');
-  db.docs.set('payments/o1', { uid: 't1', cartHash: hash([{ productId: 'kitA', quantity: 1 }]) });
   assert.deepEqual(await link(db, 'o1'), []);
-  assert.deepEqual(paid(db), []);
-});
-
-test('the normal reward sync of a paid order links its kits', async () => {
-  const db = shop();
-  student(db, 's1', 'kitA', T0);
-  kitOrder(db, 'o1', [{ productId: 'kitA', quantity: 1 }], { guruStudentIds: ['s1'] });
-  const r = await reconcileRewards(asDb(db), 'o1', db.read('orders/o1')!);
-  assert.ok(r.changed.includes('guru:s1:paid'), r.changed.join());
-  assert.equal(db.read('guruStudents/s1')!.kitOrderId, 'o1');
-});
-
-test('planGuruKits counts what the order already covers', () => {
-  const s = (id: string, kitStatus = 'pending', kitOrderId: string | null = null) => ({ id, productId: 'k', kitStatus, kitOrderId, createdAtMs: 1 });
-  assert.deepEqual(planGuruKits([s('a', 'paid', 'o'), s('b')], [{ productId: 'k', quantity: 1 }], 'o', ['a', 'b'], 9), []);
-  assert.deepEqual(planGuruKits([s('a', 'paid', 'other'), s('b')], [{ productId: 'k', quantity: 1 }], 'o', ['a', 'b'], 9), ['b']);
-});
-
-test('a teacher\'s purchases count paid orders that were kept', () => {
-  const m = guruPurchases([
-    { userId: 't1', status: 'delivered', paymentStatus: 'paid', total: 900 },
-    { userId: 't1', status: 'pending', paymentStatus: 'paid', total: 100 },
-    { userId: 't1', status: 'cancelled', paymentStatus: 'paid', total: 500 },
-    { userId: 't1', status: 'pending', paymentStatus: 'pending', total: 700 },
-    { userId: 't2', status: 'delivered', paymentStatus: 'paid', total: 50 },
-  ]);
-  assert.deepEqual(m.get('t1'), { orders: 2, total: 1000 });
-  assert.deepEqual(m.get('t2'), { orders: 1, total: 50 });
+  db.docs.set('gurus/t1', g);
+  assert.deepEqual(has(db, ids), []);
+  assert.equal((await link(db, 'o1')).length, 1);
 });

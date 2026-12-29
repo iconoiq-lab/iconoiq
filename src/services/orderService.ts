@@ -230,10 +230,10 @@ export interface Order {
   regularSubtotal?: number;
   dealerSavings?: number;
   buyerBusiness?: { name: string; gstin: string };
-  // Guru Portal: the students this order's course kits are for (chosen by the
-  // teacher), and the ones the server marked paid with it.
-  guruStudentIds?: string[];
-  guruKitsLinked?: string[];
+  // Guru Portal: which academy bought these course kits and what to pack free
+  // with them (written by the server once the order is paid).
+  guruPurchaseId?: string;
+  guruKit?: { academy: string; guru: string; loginId: string; productName: string; scheme: string; freeKits: number; gift: string };
   // GST snapshot — same rationale as coupon snapshot above.
   gstRate?: number;
   gstInclusive?: boolean;

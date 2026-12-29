@@ -34,7 +34,6 @@ import {
   type VerifiedPayment,
 } from '@/services/razorpayService';
 import { useRewards } from '@/hooks/useRewards';
-import { forgetGuruKits, guruOrderFields } from '@/services/guruService';
 import { reconcileOrderRewards } from '@/services/rewardsService';
 import { RewardsRedeemCard, RewardsBillLines } from '@/components/checkout/RewardsRedeemCard';
 import { useToast } from '@/hooks/use-toast';
@@ -50,6 +49,7 @@ import { DUR, EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { RETURNS_CHIP_LABEL } from '@/lib/returnWindow';
 import { BRAND } from '@/config/brand';
 import { isOn } from '@/config/features';
+import { isGuruLogin } from '@/lib/guru';
 import { CoinGiftPrompt } from '@/components/coin/CoinGiftDialog';
 import { PlayWinBar } from '@/components/play/PlayWinBar';
 import { OrderPointsPrompt } from '@/components/rewards/OrderPointsPrompt';
@@ -1017,7 +1017,6 @@ const MobileCheckout = () => {
 
       // Add new address
       const newId = await addAddress(user.uid, formData);
-      toast({ title: 'Address saved' });
 
       // Reset form and reload addresses
       setFormData({
@@ -1308,8 +1307,6 @@ const MobileCheckout = () => {
           ? { pointsUsed: verifiedPayment.pointsApplied, pointsValue: verifiedPayment.pointsValue }
           : {}),
         ...(verifiedPayment?.cashbackApplied && !dealerApplies ? { cashbackUsed: verifiedPayment.cashbackApplied } : {}),
-        // Course kits chosen in the Guru Portal: which students this order pays for.
-        ...guruOrderFields(user.uid, orderItems),
         status: 'pending',
       };
 
@@ -1344,7 +1341,6 @@ const MobileCheckout = () => {
       setTimeout(() => setShowOrderAnimation(false), 2800);
 
       forgetGiftPrizeCode(pricing.appliedCoupon?.code);
-      forgetGuruKits();
       // Clear the cart AFTER the success flag is set
       clearCart();
     } catch (error) {
@@ -2260,15 +2256,12 @@ const MobileCheckout = () => {
               <button
                 type="button"
                 onClick={() => {
-                  if (lastOrderedProductId) {
-                    navigate(`/product/${lastOrderedProductId}`);
-                  } else {
-                    navigate('/');
-                  }
+                  // A Guru Academy goes back to its portal, where the bill and the free kits are.
+                  navigate(isGuruLogin(user?.email) ? '/guru/courses' : lastOrderedProductId ? `/product/${lastOrderedProductId}` : '/');
                 }}
                 className="btn-line h-12 flex-1 text-foreground"
               >
-                Done
+                {isGuruLogin(user?.email) ? 'Guru Portal' : 'Done'}
               </button>
             </div>
             {/* The Lakshmi coin card pops up once the server has given this order a coin. */}
@@ -2697,8 +2690,6 @@ const Checkout = () => {
           ? { pointsUsed: verifiedPayment.pointsApplied, pointsValue: verifiedPayment.pointsValue }
           : {}),
         ...(verifiedPayment?.cashbackApplied && !dealerApplies ? { cashbackUsed: verifiedPayment.cashbackApplied } : {}),
-        // Course kits chosen in the Guru Portal: which students this order pays for.
-        ...guruOrderFields(user.uid, orderItems),
         status: 'pending',
       };
 
@@ -2725,7 +2716,6 @@ const Checkout = () => {
       setOrderedItems(dealerApplies ? items.map((it, i) => ({ ...it, price: dealerCart.quote.units[i] })) : [...items]);
 
       forgetGiftPrizeCode(pricing.appliedCoupon?.code);
-      forgetGuruKits();
       // Clear cart
       clearCart();
 
@@ -3429,15 +3419,12 @@ const Checkout = () => {
             <button
               type="button"
               onClick={() => {
-                if (lastOrderedProductId) {
-                  navigate(`/product/${lastOrderedProductId}`);
-                } else {
-                  navigate('/');
-                }
+                // A Guru Academy goes back to its portal, where the bill and the free kits are.
+                navigate(isGuruLogin(user?.email) ? '/guru/courses' : lastOrderedProductId ? `/product/${lastOrderedProductId}` : '/');
               }}
               className="btn-line h-12 flex-1 text-foreground"
             >
-              Done
+              {isGuruLogin(user?.email) ? 'Guru Portal' : 'Done'}
             </button>
           </div>
           {/* The Lakshmi coin card pops up once the server has given this order a coin. */}

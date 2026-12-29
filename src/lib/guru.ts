@@ -1,7 +1,8 @@
 /**
- * Guru Portal rules (client voice note 2026-12-24): academy teachers register
- * their students, pay an admission fee per student first, and the course kit
- * fee later. Pure functions, shared by the page and the server.
+ * Guru Portal rules (client voice notes 2026-12-24 and 2026-12-29): the shop
+ * makes a login for each academy; its Guru enrolls students (free), registers
+ * them (a fee per student) and then buys their course kits. Three separate
+ * stages. Pure functions, shared by the pages and the server.
  *
  * The marked block is copied into api/notify-order.ts by `npm run sync:rewards`
  * (api/ files import nothing from src/); tests/rewards-parity.test.ts checks it.
@@ -9,29 +10,42 @@
 
 // >>> guru-core
 /** Rupees per student, until the shop saves its own amount (siteSettings/guruPortal). */
-const GURU_ADMISSION_FEE = 190;
+const GURU_REGISTRATION_FEE = 190;
+/** Students in one registration payment or one course purchase. */
+const GURU_MAX_STUDENTS = 100;
+/** Academy logins are Firebase email accounts made from the user ID; never mailed. */
+const GURU_LOGIN_DOMAIN = 'guru.iconoiq.com';
+const GURU_LOGIN_RE = /^[A-Z0-9]{4,16}$/;
 
-interface GuruStudentDetails {
-  name: string;
-  age: number;
-  parentPhone: string;
-  parentEmail: string;
-  guruName: string;
-  productId: string;
+const cleanGuruLoginId = (raw: unknown): string => String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const guruLoginEmail = (loginId: string): string => `${loginId.trim().toLowerCase()}@${GURU_LOGIN_DOMAIN}`;
+
+const guruRound = (n: number) => Math.round(n * 100) / 100;
+/** A percentage above 0 and up to 90, else 0. */
+const guruPercent = (v: unknown): number => {
+  const n = guruRound(Number(v));
+  return Number.isFinite(n) && n > 0 && n <= 90 ? n : 0;
+};
+
+interface GuruFees {
+  fee: number;
+  /** 0 = the shop has not switched tax on. */
+  taxPercent: number;
 }
 
-interface GuruProfileDetails {
-  name: string;
-  academy: string;
-  phone: string;
-  city: string;
-  partnerCode: string;
-}
+/** What registration costs: whole rupees 1 to 10,000 per student, and tax only when the shop switched it on. */
+const guruFees = (saved: { admissionFee?: unknown; taxOn?: unknown; taxPercent?: unknown } | null | undefined): GuruFees => {
+  const n = Math.round(Number(saved?.admissionFee));
+  return {
+    fee: Number.isFinite(n) && n >= 1 && n <= 10000 ? n : GURU_REGISTRATION_FEE,
+    taxPercent: saved?.taxOn === true ? guruPercent(saved.taxPercent) : 0,
+  };
+};
 
-/** The admission fee in whole rupees: 1 to 10,000, else the default. */
-const guruAdmissionFee = (saved: unknown): number => {
-  const n = Math.round(Number(saved));
-  return Number.isFinite(n) && n >= 1 && n <= 10000 ? n : GURU_ADMISSION_FEE;
+const guruRegistrationTotal = (count: number, f: GuruFees): { subtotal: number; tax: number; total: number } => {
+  const subtotal = Math.max(0, Math.floor(count)) * f.fee;
+  const tax = guruRound((subtotal * f.taxPercent) / 100);
+  return { subtotal, tax, total: guruRound(subtotal + tax) };
 };
 
 const guruText = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -49,94 +63,127 @@ const guruEmail = (v: unknown): string => {
 
 type GuruErrors<T> = Partial<Record<keyof T, string>>;
 
-/** The registration form, cleaned; `errors` says which field to correct. */
+interface GuruStudentDetails {
+  name: string;
+  age: number;
+  email: string;
+  parentName: string;
+  phone: string;
+}
+
+/** The enrollment form, cleaned; `errors` says which field to correct. */
 const checkGuruStudent = (raw: Record<string, unknown>): { value: GuruStudentDetails; errors: GuruErrors<GuruStudentDetails> } => {
   const age = Number(String(raw.age ?? '').trim() || NaN);
   const value: GuruStudentDetails = {
     name: guruText(raw.name, 60),
     age,
-    parentPhone: guruPhone(raw.parentPhone),
-    parentEmail: guruEmail(raw.parentEmail),
-    guruName: guruText(raw.guruName, 60),
-    productId: String(raw.productId ?? '').trim(),
+    email: guruEmail(raw.email),
+    parentName: guruText(raw.parentName, 60),
+    phone: guruPhone(raw.phone),
   };
   const errors: GuruErrors<GuruStudentDetails> = {};
   if (value.name.length < 2) errors.name = "Enter the student's name.";
   if (!Number.isInteger(age) || age < 2 || age > 99) errors.age = 'Enter the age in years (2 to 99).';
-  if (!value.parentPhone) errors.parentPhone = 'Enter a 10-digit mobile number.';
-  if (!value.parentEmail) errors.parentEmail = 'Enter a valid email address.';
-  if (value.guruName.length < 2) errors.guruName = 'Enter the Guru name.';
-  if (!/^[\w-]{1,128}$/.test(value.productId)) errors.productId = 'Choose the course kit.';
+  if (!value.email) errors.email = 'Enter a valid email address.';
+  if (value.parentName.length < 2) errors.parentName = "Enter the parent's name.";
+  if (!value.phone) errors.phone = 'Enter a 10-digit mobile number.';
   return { value, errors };
 };
 
-/** The teacher's own details. The partner code is optional here; whether it exists is checked by the server. */
-const checkGuruProfile = (raw: Record<string, unknown>): { value: GuruProfileDetails; errors: GuruErrors<GuruProfileDetails> } => {
-  const value: GuruProfileDetails = {
-    name: guruText(raw.name, 60),
+/** Same child in the same academy: enrolling it again would charge the fee twice. */
+const guruStudentKey = (s: { name?: unknown; phone?: unknown }): string => [guruText(s.name, 60).toLowerCase(), guruPhone(s.phone)].join('|');
+
+interface GuruAcademyDetails {
+  academy: string;
+  name: string;
+  phone: string;
+  city: string;
+  partnerCode: string;
+  incentiveOn: boolean;
+  incentivePercent: number;
+  incentiveFor: string;
+}
+
+/** The academy as the shop enters it. Whether the partner code exists is checked by the server. */
+const checkGuruAcademy = (raw: Record<string, unknown>): { value: GuruAcademyDetails; errors: GuruErrors<GuruAcademyDetails> } => {
+  const value: GuruAcademyDetails = {
     academy: guruText(raw.academy, 80),
+    name: guruText(raw.name, 60),
     phone: guruPhone(raw.phone),
     city: guruText(raw.city, 60),
     partnerCode: String(raw.partnerCode ?? '').replace(/\s+/g, '').toUpperCase(),
+    incentiveOn: raw.incentiveOn === true,
+    incentivePercent: guruPercent(raw.incentivePercent),
+    incentiveFor: guruText(raw.incentiveFor, 60),
   };
-  const errors: GuruErrors<GuruProfileDetails> = {};
-  if (value.name.length < 2) errors.name = 'Enter your name.';
+  const errors: GuruErrors<GuruAcademyDetails> = {};
   if (value.academy.length < 2) errors.academy = 'Enter the academy name.';
+  if (value.name.length < 2) errors.name = 'Enter the Guru name.';
   if (!value.phone) errors.phone = 'Enter a 10-digit mobile number.';
   if (value.city.length < 2) errors.city = 'Enter the city.';
-  if (value.partnerCode && !/^[A-Z0-9]{4,16}$/.test(value.partnerCode)) errors.partnerCode = 'Check the code: 4 to 16 letters and numbers.';
+  if (value.partnerCode && !GURU_LOGIN_RE.test(value.partnerCode)) errors.partnerCode = 'Check the code: 4 to 16 letters and numbers.';
+  if (value.incentiveOn && !value.incentivePercent) errors.incentivePercent = 'Enter the incentive, above 0 and up to 90.';
   return { value, errors };
 };
 
-/** Same child in the same course: registering it again would charge the fee twice. */
-const guruStudentKey = (s: { name?: unknown; parentPhone?: unknown; productId?: unknown }): string =>
-  [guruText(s.name, 60).toLowerCase(), guruPhone(s.parentPhone), String(s.productId ?? '')].join('|');
-
-interface GuruKitStudent {
+interface GuruScheme {
   id: string;
-  productId: string;
-  kitStatus: string;
-  kitOrderId?: string | null;
-  createdAtMs: number;
+  name: string;
+  /** 'free': buy `buy` kits and get `free` more. 'gift': buy at least `buy` kits and get `gift`. */
+  kind: 'free' | 'gift';
+  buy: number;
+  free: number;
+  gift: string;
+  active: boolean;
 }
 
-/**
- * Which students a paid order's kits belong to: at most the quantity bought of
- * each kit. `chosen` = the students ticked in the portal; without them (kits
- * bought straight from the shop) the longest-waiting students registered
- * before the order. Students this order already covers count toward the
- * quantity, so running it again adds nobody.
- */
-const planGuruKits = (
-  students: GuruKitStudent[],
-  items: Array<{ productId?: unknown; quantity?: unknown }>,
-  orderId: string,
-  chosen: string[] | null,
-  orderedAtMs: number,
-): string[] => {
-  const left = new Map<string, number>();
-  for (const it of items || []) {
-    const id = String(it?.productId || '');
-    const qty = Math.max(0, Math.floor(Number(it?.quantity) || 0));
-    if (id) left.set(id, (left.get(id) || 0) + qty);
-  }
-  for (const s of students) {
-    if (s.kitStatus === 'paid' && s.kitOrderId === orderId) left.set(s.productId, (left.get(s.productId) || 0) - 1);
-  }
-  const waiting = students.filter((s) => s.kitStatus === 'pending');
-  const candidates = chosen
-    ? waiting.filter((s) => chosen.includes(s.id))
-    : waiting.filter((s) => s.createdAtMs <= orderedAtMs);
-  const out: string[] = [];
-  for (const s of candidates.sort((a, b) => a.createdAtMs - b.createdAtMs)) {
-    const n = left.get(s.productId) || 0;
-    if (n <= 0) continue;
-    left.set(s.productId, n - 1);
-    out.push(s.id);
-  }
-  return out;
+const guruScheme = (id: string, raw: Record<string, unknown> | null | undefined): GuruScheme | null => {
+  const count = (v: unknown) => Math.min(1000, Math.max(0, Math.floor(Number(v) || 0)));
+  const s: GuruScheme = {
+    id,
+    name: guruText(raw?.name, 60),
+    kind: raw?.kind === 'gift' ? 'gift' : 'free',
+    buy: count(raw?.buy),
+    free: raw?.kind === 'gift' ? 0 : count(raw?.free),
+    gift: raw?.kind === 'gift' ? guruText(raw?.gift, 80) : '',
+    active: raw?.active === true,
+  };
+  return s.name.length >= 2 && s.buy >= 1 && (s.kind === 'gift' ? s.gift.length >= 2 : s.free >= 1) ? s : null;
+};
+
+/** What a scheme gives on top of the kits that are paid for: 4+1 on 10 paid kits gives 2 free. */
+const guruSchemeGives = (s: Pick<GuruScheme, 'kind' | 'buy' | 'free' | 'gift'> | null | undefined, paidKits: number): { freeKits: number; gift: string } => {
+  if (!s || s.buy < 1 || paidKits < s.buy) return { freeKits: 0, gift: '' };
+  return s.kind === 'gift' ? { freeKits: 0, gift: s.gift } : { freeKits: Math.floor(paidKits / s.buy) * s.free, gift: '' };
+};
+
+/** The shared margin of a purchase, in percent and rupees. The incentive is part of the Guru's own share. */
+const guruSplit = (i: {
+  listValue: number;
+  discount: number;
+  paidValue: number;
+  partnerPercent: number;
+  incentivePercent: number;
+}): { guruPercent: number; guruAmount: number; incentivePercent: number; incentiveAmount: number; partnerPercent: number; partnerAmount: number } => {
+  const guruShare = i.listValue > 0 ? guruRound((i.discount * 100) / i.listValue) : 0;
+  const incentive = Math.min(guruPercent(i.incentivePercent), guruShare);
+  return {
+    guruPercent: guruShare,
+    guruAmount: guruRound(i.discount),
+    incentivePercent: incentive,
+    incentiveAmount: guruRound((i.listValue * incentive) / 100),
+    partnerPercent: guruPercent(i.partnerPercent),
+    partnerAmount: guruRound((i.paidValue * guruPercent(i.partnerPercent)) / 100),
+  };
 };
 // <<< guru-core
 
-export { GURU_ADMISSION_FEE, guruAdmissionFee, guruPhone, checkGuruStudent, checkGuruProfile, guruStudentKey, planGuruKits };
-export type { GuruStudentDetails, GuruProfileDetails, GuruErrors, GuruKitStudent };
+export {
+  GURU_REGISTRATION_FEE, GURU_MAX_STUDENTS, GURU_LOGIN_DOMAIN, GURU_LOGIN_RE,
+  cleanGuruLoginId, guruLoginEmail, guruPercent, guruFees, guruRegistrationTotal, guruPhone,
+  checkGuruStudent, checkGuruAcademy, guruStudentKey, guruScheme, guruSchemeGives, guruSplit,
+};
+export type { GuruFees, GuruErrors, GuruStudentDetails, GuruAcademyDetails, GuruScheme };
+
+/** Is this account one of the academy logins the shop made? */
+export const isGuruLogin = (email: string | null | undefined): boolean => !!email?.endsWith(`@${GURU_LOGIN_DOMAIN}`);

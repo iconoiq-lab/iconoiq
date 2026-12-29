@@ -173,7 +173,7 @@ const AdminLayout = () => {
     { path: '/admin/business-partners', icon: PieChart, label: 'Directors' },
     ...(isOn('dealers') ? [{ path: '/admin/dealers', icon: Handshake, label: 'Stockist / Distributor', count: pendingDealers }] : []),
     ...(isOn('dealers') ? [{ path: '/admin/partners', icon: GraduationCap, label: 'Partners', count: pendingPartners }] : []),
-    ...(isOn('guruPortal') ? [{ path: '/admin/gurus', icon: BookOpen, label: 'Gurus & students' }] : []),
+    ...(isOn('guruPortal') ? [{ path: '/admin/gurus', icon: BookOpen, label: 'Guru academies' }] : []),
     { path: '/admin/coupons', icon: Ticket, label: 'Coupons' },
     ...(isOn('giftCards') ? [{ path: '/admin/gift-cards', icon: Gift, label: 'Gift cards' }] : []),
     ...(isOn('videoCalls') ? [{ path: '/admin/video-calls', icon: Video, label: 'Video calls' }] : []),
