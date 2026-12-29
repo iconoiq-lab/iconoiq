@@ -7,7 +7,7 @@ This file holds the working state between chats. The working rules live in `~/.c
 - **At the start of a chat:** read this file, then do the first open item under "Next steps", unless the user asks for something else.
 - **At the end of a task:** update "State", "Next steps" and "Last updated".
 
-Last updated: 2026-12-29 (voice-note round 6, Guru Portal. Older state: docs/archive/HANDOFF-history-2026-12-04.md)
+Last updated: 2026-12-29 (live = 05dbab9, voice-note round 6, Guru Portal; rules published first; signed-in payment steps were tested on the local emulators with Razorpay TEST payments, not with a real payment on live. Older state: docs/archive/HANDOFF-history-2026-12-04.md)
 
 ## State
 
