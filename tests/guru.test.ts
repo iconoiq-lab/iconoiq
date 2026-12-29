@@ -11,7 +11,7 @@ const asDb = (db: FakeFirestore) => db as unknown as Parameters<typeof guruPorta
 const at = (ms: number) => admin.firestore.Timestamp.fromMillis(ms);
 const T0 = Date.UTC(2026, 11, 29);
 const NOW = at(T0);
-const input = { name: 'Asha Rao', age: '9', parentPhone: '+91 98765 43210', parentEmail: 'Parent@Example.com', guruName: 'Lakshmi Devi', productId: 'kitA' };
+const input = { name: 'Asha Rao', age: '9', parentPhone: '+91 91234 56780', parentEmail: 'Parent@Example.com', guruName: 'Lakshmi Devi', productId: 'kitA' };
 
 /** A stand-in Razorpay: orders made here, `state` decides whether they are paid. */
 type Rzp = { status: string; amount: number; amount_paid: number; notes: Record<string, string>; payments: string[] };
@@ -56,14 +56,14 @@ const students = (db: FakeFirestore) => [...db.docs.keys()].filter((k) => k.star
 test('the form is cleaned and every wrong field is named', () => {
   const ok = checkGuruStudent(input);
   assert.deepEqual(ok.errors, {});
-  assert.deepEqual(ok.value, { name: 'Asha Rao', age: 9, parentPhone: '9876543210', parentEmail: 'parent@example.com', guruName: 'Lakshmi Devi', productId: 'kitA' });
+  assert.deepEqual(ok.value, { name: 'Asha Rao', age: 9, parentPhone: '9123456780', parentEmail: 'parent@example.com', guruName: 'Lakshmi Devi', productId: 'kitA' });
   assert.deepEqual(Object.keys(checkGuruStudent({}).errors).sort(), ['age', 'guruName', 'name', 'parentEmail', 'parentPhone', 'productId']);
   assert.ok(checkGuruStudent({ ...input, guruName: ' ' }).errors.guruName);
   for (const age of ['', '1', '100', '7.5', 'nine']) assert.ok(checkGuruStudent({ ...input, age }).errors.age, `age ${age}`);
-  assert.equal(guruPhone('09876543210'), '9876543210');
+  assert.equal(guruPhone('09123456780'), '9123456780');
   assert.equal(guruPhone('9123456789'), '9123456789');
   assert.equal(guruPhone('12345'), '');
-  assert.deepEqual(checkGuruProfile({ name: 'Te', academy: 'Ac', phone: '9876543210', city: 'Hy' }).errors, {});
+  assert.deepEqual(checkGuruProfile({ name: 'Te', academy: 'Ac', phone: '9123456780', city: 'Hy' }).errors, {});
   assert.ok(checkGuruProfile({ partnerCode: 'a!' }).errors.partnerCode);
 });
 
@@ -183,7 +183,7 @@ test('a teacher corrects their own student; the course only while the kit is unp
 
 test('the profile checks the partner code', async () => {
   const db = shop();
-  const p = { name: 'Lakshmi', academy: 'Sri Academy', phone: '9876543210', city: 'Hyderabad' };
+  const p = { name: 'Lakshmi', academy: 'Sri Academy', phone: '9123456780', city: 'Hyderabad' };
   assert.equal((await run(db, { op: 'profile', input: { ...p, partnerCode: 'NOPE1' } }, 'new')).status, 400);
   db.docs.set('partnerCodes/GOOD1', { uid: 'p1', active: true, customerPercent: 50 });
   db.docs.set('partnerCodes/OFF01', { uid: 'p2', active: false });
