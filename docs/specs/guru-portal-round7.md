@@ -2,7 +2,7 @@
 
 Source: two voice notes (13:22, 1:22) and a screen recording of another academy's teacher portal (left menu, lists with tick boxes, pay for many together). Reference for the way of working only, not for its look.
 
-## A. Now ("activate these three first and send them to me")
+## A. LIVE since 2026-12-29 (529963f) ("activate these three first and send them to me")
 1. Guru Academy login is separate from the commission partner login. Students get no login.
 2. The ICONOIQ admin creates each academy's user ID and password and gives them. One ID per academy, shown in the portal.
 3. The portal's side shows the academy name and the Guru name ("they will feel it's their page").
